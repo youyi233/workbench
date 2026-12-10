@@ -78,3 +78,26 @@ test('lastSync 记录会被保留', () => {
   assert.equal(settings.lastSync.pushed, true)
   assert.equal(normalizeSettings({ lastSync: null }).lastSync, null)
 })
+
+test('同步时机默认是停手后，秒数有默认值', () => {
+  const settings = defaultSettings()
+  assert.equal(settings.git.syncMode, 'idle')
+  assert.equal(settings.git.idleSeconds, 30)
+  assert.equal(settings.git.maxWaitSeconds, 300)
+})
+
+test('未知的同步时机回落为停手后同步', () => {
+  assert.equal(normalizeSettings({ git: { syncMode: 'sometimes' } }).git.syncMode, 'idle')
+  assert.equal(normalizeSettings({ git: { syncMode: 'immediate' } }).git.syncMode, 'immediate')
+})
+
+test('同步秒数支持字符串输入，并拒绝越界', () => {
+  const settings = normalizeSettings({ git: { idleSeconds: '45', maxWaitSeconds: '600' } })
+  assert.equal(settings.git.idleSeconds, 45)
+  assert.equal(settings.git.maxWaitSeconds, 600)
+  assert.throws(() => normalizeSettings({ git: { idleSeconds: 0 } }), /空闲等待时间/)
+  assert.throws(() => normalizeSettings({ git: { idleSeconds: 7200 } }), /空闲等待时间/)
+  assert.throws(() => normalizeSettings({ git: { maxWaitSeconds: -5 } }), /最长等待时间/)
+  // 留空回落到默认值，不会把旧配置改坏
+  assert.equal(normalizeSettings({ git: { idleSeconds: '' } }).git.idleSeconds, 30)
+})

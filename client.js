@@ -192,6 +192,16 @@ window.__ModuleLoader__.load({
       return month + '/' + day
     }
 
+    function clockTime(iso) {
+      if (!iso) return ''
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const hour = String(date.getHours()).padStart(2, '0')
+      const minute = String(date.getMinutes()).padStart(2, '0')
+      const second = String(date.getSeconds()).padStart(2, '0')
+      return hour + ':' + minute + ':' + second
+    }
+
     function pathKey(value) {
       return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
     }
@@ -747,7 +757,7 @@ window.__ModuleLoader__.load({
           }, saving ? h(Spinner, null) : null, saving ? '保存中…' : dialog.mode === 'edit' ? '保存' : '创建项目'))))
     }
 
-    function SettingsDialog({ settings, busy, onSave, onTest, onSync, onClose }) {
+    function SettingsDialog({ settings, sync, busy, onSave, onTest, onSync, onClose }) {
       const [draft, setDraft] = useState({ mode: settings.mode, git: { ...settings.git } })
       const [test, setTest] = useState(null)
       const [testing, setTesting] = useState(false)
@@ -826,7 +836,7 @@ window.__ModuleLoader__.load({
 
       const gitPane = h('div', { className: 'wb-pane-box' },
         h('p', { className: 'wb-section-hint' },
-          '数据改存到下面这个本地目录里的 JSON 文件，每改一次自动 commit；开启自动推送后还会 push 到远端。'
+          '数据改存到下面这个本地目录里的 JSON 文件，改动会合并成一次 commit；开启自动推送后还会 push 到远端。'
           + '目录不存在会自动创建：远端有提交就 clone，空仓库就 init。凭据用这台机器已有的 git 配置（SSH key / credential helper），插件不保存任何账号密码。'),
         field('仓库地址', git.remote, value => setGit({ remote: value }),
           'https://github.com/you/workbench-data.git 或 git@github.com:you/workbench-data.git（留空只建本地仓库）'),
@@ -838,13 +848,57 @@ window.__ModuleLoader__.load({
           field('提交人姓名', git.authorName, value => setGit({ authorName: value }), settings.defaults.authorName, true),
           field('提交人邮箱', git.authorEmail, value => setGit({ authorEmail: value }), settings.defaults.authorEmail, true)),
         field('提交说明', git.message, value => setGit({ message: value }), settings.defaults.message),
+
+        h('div', { className: 'wb-subsection' },
+          h('div', { className: 'wb-section-head' }, h('h3', null, '什么时候同步')),
+          h('div', { className: 'wb-seg wb-seg-block' },
+            h('button', {
+              className: 'wb-seg-item' + (git.syncMode === 'immediate' ? '' : ' on'),
+              onClick: () => setGit({ syncMode: 'idle' }),
+            }, h(Icon, { name: 'clock', size: 12 }), '停手后再同步'),
+            h('button', {
+              className: 'wb-seg-item' + (git.syncMode === 'immediate' ? ' on' : ''),
+              onClick: () => setGit({ syncMode: 'immediate' }),
+            }, h(Icon, { name: 'upload', size: 12 }), '每次改动立刻同步')),
+          h('p', { className: 'wb-section-hint' },
+            git.syncMode === 'immediate'
+              ? '每改一处就 commit 一次，历史会比较碎，而且每次保存都要等 git 跑完。'
+              : '改完不马上提交，等你停手一段时间后合并成一次 commit + push；期间连续改多少处都算一次。'),
+          git.syncMode === 'immediate'
+            ? null
+            : h('div', { className: 'wb-form-row' },
+              h('label', { className: 'wb-field wb-field-grow' },
+                h('span', null, '停手多少秒后同步'),
+                h('input', {
+                  className: 'wb-input',
+                  type: 'number',
+                  min: '1',
+                  max: '3600',
+                  value: git.idleSeconds,
+                  onChange: event => setGit({ idleSeconds: event.target.value }),
+                })),
+              h('label', { className: 'wb-field wb-field-grow' },
+                h('span', null, '最长等待（秒）'),
+                h('input', {
+                  className: 'wb-input',
+                  type: 'number',
+                  min: '1',
+                  max: '3600',
+                  value: git.maxWaitSeconds,
+                  onChange: event => setGit({ maxWaitSeconds: event.target.value }),
+                }))),
+          git.syncMode === 'immediate'
+            ? null
+            : h('p', { className: 'wb-section-hint' },
+              '一直不停手也不会拖太久：从第一处改动算起，最多等 ' + (git.maxWaitSeconds || 300) + ' 秒就强制同步一次。')),
+
         h('label', { className: 'wb-check-row' },
           h('input', {
             type: 'checkbox',
             checked: git.autoPush !== false,
             onChange: event => setGit({ autoPush: event.target.checked }),
           }),
-          h('span', null, '每次保存后自动 push 到远端'),
+          h('span', null, '同步时自动 push 到远端'),
           h('span', { className: 'wb-hint' }, git.remote ? '' : '（没填仓库地址时会跳过推送）')),
         test
           ? h('div', { className: 'wb-test-box ' + (test.ok ? 'ok' : 'bad') },
@@ -853,11 +907,20 @@ window.__ModuleLoader__.load({
             test.gitVersion ? h('span', { className: 'wb-hint' }, test.gitVersion) : null)
           : null)
 
+      const pendingBox = sync?.pending
+        ? h('div', { className: 'wb-test-box ok' },
+          Icon({ name: 'clock', size: 13 }),
+          h('span', null,
+            sync.pendingCount + ' 处改动还没提交，'
+            + (sync.nextSyncAt ? '预计 ' + clockTime(sync.nextSyncAt) + ' 自动同步' : '稍后自动同步')),
+          h('span', { className: 'wb-hint' }, '点「立即同步」可以不等'))
+        : null
+
       const lastBox = last
         ? h('div', { className: 'wb-section' },
           h('div', { className: 'wb-section-head' },
             h('h3', null, '上次同步'),
-            h('span', { className: 'wb-hint' }, shortTime(last.at))),
+            h('span', { className: 'wb-hint' }, clockTime(last.at) || shortTime(last.at))),
           h('p', { className: 'wb-section-hint' },
             (last.ok ? '成功' : '失败') + ' · ' + (last.message || '无说明')
             + (last.commit ? ' · ' + last.commit : '')
@@ -897,7 +960,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'wb-dialog-head' },
           h('h2', null, '数据存储'),
           h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
-        h('div', { className: 'wb-dialog-body' }, segBar, isGit ? gitPane : localPane, lastBox),
+        h('div', { className: 'wb-dialog-body' }, segBar, isGit ? gitPane : localPane, pendingBox, lastBox),
         foot))
     }
 
@@ -958,6 +1021,13 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('focus', onFocus)
       }, [load])
 
+      // 后台同步完成后界面要自己跟上，否则状态条会一直停在「待同步」。
+      useEffect(() => {
+        if (!state?.sync?.pending) return
+        const timer = window.setInterval(() => load(true), 4000)
+        return () => window.clearInterval(timer)
+      }, [state?.sync?.pending, load])
+
       const act = useCallback(async (path, body, okText) => {
         if (pendingRef.current) return null
         pendingRef.current = path
@@ -967,11 +1037,12 @@ window.__ModuleLoader__.load({
           const data = await api(path, body)
           setState(data)
           setError('')
-          // 数据已经落盘，只有推送失败；这种情况比「已添加待办」更该让用户看到。
-          if (data?.sync && data.sync.ok === false) {
+          // 数据已经落盘。失败要盖过普通提示；只是攒着等同步则顺带说一句。
+          if (data?.sync && data.sync.ok === false && !data.sync.pending) {
             flash('已存到本地，但同步失败：' + data.sync.message, 'warn')
           } else if (okText) {
-            flash(okText)
+            const waiting = data?.sync?.pending && data.sync.syncMode !== 'immediate'
+            flash(okText + (waiting ? '，停手 ' + data.sync.idleSeconds + ' 秒后自动同步' : ''))
           }
           return data
         } catch (actionError) {
@@ -1261,13 +1332,23 @@ window.__ModuleLoader__.load({
         h('span', { className: 'wb-stat-spacer' }),
         settings?.mode === 'git'
           ? h('button', {
-            className: 'wb-stat sync' + (sync && sync.ok === false ? ' danger' : ''),
+            className: 'wb-stat sync'
+              + (sync && sync.ok === false && !sync.pending ? ' danger' : '')
+              + (sync?.pending ? ' pending' : ''),
             onClick: () => setSettingsOpen(true),
-            title: sync ? sync.message : '数据存在 Git 仓库里',
+            title: sync
+              ? (sync.pending
+                ? (sync.pendingCount > 1 ? sync.pendingCount + ' 处改动' : '1 处改动')
+                + ' 还没提交，' + (sync.nextSyncAt ? '预计 ' + clockTime(sync.nextSyncAt) + ' 自动同步' : '稍后自动同步')
+                + '\n点这里可以立刻同步'
+                : sync.message)
+              : '数据存在 Git 仓库里',
           },
           h(Icon, { name: 'branch', size: 12 }),
           h('span', null, sync
-            ? (sync.ok === false ? '同步失败' : (sync.pushed ? '已推送' : '已提交'))
+            ? (sync.pending
+              ? (sync.syncMode === 'immediate' ? '同步中' : '待同步' + (sync.pendingCount > 1 ? ' ' + sync.pendingCount : ''))
+              : (sync.ok === false ? '同步失败' : (sync.pushed ? '已推送' : '已提交')))
             : 'Git 仓库'))
           : null,
         h('button', { className: 'wb-stat refresh', onClick: () => setSettingsOpen(true), title: '数据存储设置' },
@@ -1509,6 +1590,7 @@ window.__ModuleLoader__.load({
 
         settingsOpen && settings ? h(SettingsDialog, {
           settings,
+          sync,
           busy,
           onSave: saveSettings,
           onTest: testGit,
@@ -1573,6 +1655,7 @@ window.__ModuleLoader__.load({
       .wb-stat.sync { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 30%, transparent); }
       .wb-stat.sync span { color: var(--wb-accent); }
       .wb-stat.sync.danger, .wb-stat.sync.danger span { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); }
+      .wb-stat.sync.pending, .wb-stat.sync.pending span { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); }
       .wb-stat-spacer { flex: 1 1 auto; }
 
       .wb-tabs { display: flex; align-items: center; gap: 4px; padding: 0 22px; border-bottom: 1px solid var(--wb-line); flex-wrap: wrap; }

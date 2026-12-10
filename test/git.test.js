@@ -34,6 +34,19 @@ async function setup(options = {}) {
   return { base, remote, repoDir, service }
 }
 
+// git 操作耗时不稳定（Windows + 杀软下能到几秒），等条件成立而不是等固定时间。
+async function waitFor(check, timeout = 20000) {
+  const start = Date.now()
+  while (Date.now() - start < timeout) {
+    // 仓库可能还没有第一个提交，git log 会直接报错，当成「还没就绪」。
+    try {
+      if (await check()) return true
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 150))
+  }
+  return false
+}
+
 function gitSettings(repoDir, remote, extra = {}) {
   return {
     mode: 'git',
@@ -46,6 +59,9 @@ function gitSettings(repoDir, remote, extra = {}) {
       authorEmail: 'test@example.com',
       autoPush: true,
       message: 'chore: update workbench data',
+      // 这些用例验证的是「git 本身做得对不对」，所以固定成立刻同步；
+      // 空闲合并的时机在下面单独测。
+      syncMode: 'immediate',
       ...extra,
     },
   }
@@ -150,4 +166,100 @@ test('测试连接会报告 git 版本与远端状态', { skip: !gitReady }, asy
   assert.match(result.gitVersion, /^git version/)
   assert.equal(result.remoteOk, true)
   assert.match(result.message, /空仓库|个分支/)
+})
+
+test('空闲模式下多次改动合并成一次提交', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  // 先在本地有一条数据，切过去时迁移并提交一次，后面才好数提交次数
+  await service.createTodo({ title: '本地先有一条' })
+  await service.saveSettings(gitSettings(repoDir, remote, {
+    syncMode: 'idle', idleSeconds: 1, maxWaitSeconds: 5,
+  }))
+
+  const created = await service.createTodo({ title: '第一条' })
+  assert.equal(created.sync.pending, true, '写完应该挂着待同步')
+  assert.equal(created.sync.pendingCount, 1)
+  assert.ok(created.sync.nextSyncAt, '应给出预计同步时间')
+
+  // 还没到空闲时间，仓库里只有切换数据仓库那一次提交
+  assert.equal(git(repoDir, ['log', '--oneline']).split('\n').length, 1)
+
+  await service.createTodo({ title: '第二条' })
+  await service.createTodo({ title: '第三条' })
+  const dirty = await service.view()
+  assert.equal(dirty.sync.pending, true)
+  assert.equal(dirty.sync.pendingCount, 3)
+
+  const committed = await waitFor(() => git(repoDir, ['log', '--oneline']).split('\n').length >= 2)
+  assert.ok(committed, '空闲计时器应该触发一次同步')
+
+  const subjects = git(repoDir, ['log', '--oneline']).split('\n')
+  assert.equal(subjects.length, 2, '三次改动应只产生一次提交')
+  assert.match(git(repoDir, ['log', '-1', '--pretty=%s']), /3 处改动/)
+
+  // commit 先于 push，远端要多等一会儿
+  const pushed = await waitFor(() => git(remote, ['log', '--oneline', 'main']).includes('3 处改动'))
+  assert.ok(pushed, '空闲同步应该把提交推到远端')
+
+  const settled = await waitFor(async () => /已提交并推送/.test((await service.view()).sync.message))
+  assert.ok(settled, '同步完成后状态应变成已提交并推送')
+  const after = await service.view()
+  assert.equal(after.sync.pending, false)
+  assert.equal(after.sync.ok, true)
+  assert.equal(after.sync.pushed, true)
+})
+
+test('手动同步会立刻提交攒下的改动', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote, {
+    syncMode: 'idle', idleSeconds: 3600, maxWaitSeconds: 3600,
+  }))
+  const created = await service.createTodo({ title: '等不及空闲' })
+  assert.equal(created.sync.pending, true)
+
+  const state = await service.syncNow()
+  assert.equal(state.sync.pending, false)
+  assert.equal(state.sync.ok, true)
+  assert.equal(state.sync.pushed, true)
+  assert.match(git(repoDir, ['log', '-1', '--pretty=%s']), /新增待办/)
+  assert.match(git(remote, ['log', '--oneline', 'main']), /新增待办/)
+})
+
+test('重启后会把上次没来得及同步的改动补上', { skip: !gitReady }, async () => {
+  const { base, remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote, {
+    syncMode: 'idle', idleSeconds: 3600, maxWaitSeconds: 3600,
+  }))
+  await service.createTodo({ title: '退出前没同步' })
+  // 模拟进程退出：换一个实例读同一份配置和仓库
+  const reopened = createWorkbenchService({
+    ctx: { get: () => undefined },
+    options: {
+      filePath: join(base, 'local', 'data.json'),
+      settingsPath: join(base, 'config.json'),
+    },
+  })
+  await reopened.view()
+  const synced = await waitFor(() => git(repoDir, ['log', '-1', '--pretty=%s']).includes('启动补同步'))
+  assert.ok(synced, '重启后应该把没提交的改动补上')
+  const pushed = await waitFor(() => git(remote, ['log', '--oneline', 'main']).includes('启动补同步'))
+  assert.ok(pushed, '补同步也要推到远端')
+})
+
+test('只改同步参数不会把攒着的改动弄丢', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote, {
+    syncMode: 'idle', idleSeconds: 3600, maxWaitSeconds: 3600,
+  }))
+  await service.createTodo({ title: '先攒着' })
+
+  // 把空闲时间改短，路径没变、也没换仓库
+  const saved = await service.saveSettings(gitSettings(repoDir, remote, {
+    syncMode: 'idle', idleSeconds: 2, maxWaitSeconds: 3600,
+  }))
+  assert.equal(saved.sync.pending, true, '待同步标记不能被配置变更清掉')
+
+  const flushed = await waitFor(() => git(repoDir, ['log', '-1', '--pretty=%s']).includes('新增待办'))
+  assert.ok(flushed, '按新的空闲时间应该完成同步')
+  assert.match(git(repoDir, ['log', '-1', '--pretty=%s']), /新增待办/)
 })
