@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       cloud: 'M7 18a4 4 0 0 1 .6-7.96A5.5 5.5 0 0 1 18 10.5a3.5 3.5 0 0 1-.5 7z',
       upload: 'M12 16V4M8 8l4-4 4 4M4 20h16',
       drive: 'M4 4h16v16H4zM9 4v16',
+      chevron: 'M9 6l6 6-6 6',
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
@@ -312,7 +313,7 @@ window.__ModuleLoader__.load({
           }, saving ? h(Spinner, null) : Icon({ name: 'check', size: 14 }), saving ? '保存中…' : '保存')))
     }
 
-    function ProjectCard({ project, armed, busy, onEdit, onDelete, onAddTodo }) {
+    function ProjectCard({ project, armed, busy, onEdit, onDelete, onAddTodo, onOpenTodos }) {
       const counts = project.counts || { total: 0, open: 0, done: 0 }
       const percent = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0
       const resources = project.resources || []
@@ -385,12 +386,20 @@ window.__ModuleLoader__.load({
               h('span', { className: 'wb-dot ' + state.tone }))
             })),
         counts.total > 0
-          ? h('div', { className: 'wb-progress-row' },
-            h('div', { className: 'wb-progress' }, h('div', { className: 'wb-progress-fill', style: { width: percent + '%' } })),
-            h('span', { className: 'wb-progress-text' }, counts.done + '/' + counts.total + ' 已完成'))
+          ? h('button', {
+            className: 'wb-progress-row',
+            title: '在待办里只看这个项目的 ' + counts.total + ' 条待办',
+            onClick: () => onOpenTodos(project),
+          },
+          h('div', { className: 'wb-progress' }, h('div', { className: 'wb-progress-fill', style: { width: percent + '%' } })),
+          h('span', { className: 'wb-progress-text' }, counts.done + '/' + counts.total + ' 已完成'),
+          h('span', { className: 'wb-progress-go' }, '待办', h(Icon, { name: 'chevron', size: 11 })))
           : h('p', { className: 'wb-hint' }, '暂无待办'),
         h('div', { className: 'wb-project-foot' },
-          h('span', { className: 'wb-hint' }, counts.open > 0 ? counts.open + ' 条未完成' : '没有未完成待办'),
+          counts.open > 0
+            ? h('button', { className: 'wb-open-link', onClick: () => onOpenTodos(project), title: '在待办里查看这个项目的未完成待办' },
+              counts.open + ' 条未完成', h(Icon, { name: 'chevron', size: 11 }))
+            : null,
           h('div', { className: 'wb-row-actions' },
             h('button', { className: 'wb-btn wb-btn-ghost', onClick: () => onAddTodo(project) }, Icon({ name: 'plus', size: 13 }), '添加待办'))))
     }
@@ -1247,6 +1256,15 @@ window.__ModuleLoader__.load({
         window.setTimeout(() => titleRef.current?.focus(), 0)
       }
 
+      // 从项目卡片跳到待办：带着这个项目的筛选过去，顺手清掉搜索词，
+      // 否则旧的搜索词会让列表看起来是空的。
+      const openProjectTodos = project => {
+        setProjectFilter(project.id)
+        setFilter('open')
+        setQuery('')
+        setTab('todos')
+      }
+
       const settings = state?.settings ?? null
       const sync = state?.sync ?? null
 
@@ -1308,6 +1326,30 @@ window.__ModuleLoader__.load({
 
       const openCount = stats.openTodos ?? todos.filter(todo => !todo.done).length
       const projectCount = stats.projects ?? projects.length
+
+      // 项目筛选用一排 chip：比下拉少一次点击，也能直接看到每个项目还剩几条。
+      const projectFilterOptions = useMemo(() => {
+        const openOf = projectId => todos.filter(todo => {
+          if (todo.done) return false
+          return projectId === 'none' ? !todo.projectId : todo.projectId === projectId
+        }).length
+        const unlinked = openOf('none')
+        return [
+          { id: '', label: '全部项目', count: openCount },
+          ...(unlinked > 0 ? [{ id: 'none', label: '未关联项目', count: unlinked }] : []),
+          ...projects.map(project => ({ id: project.id, label: project.name, count: openOf(project.id) })),
+        ]
+      }, [todos, projects, openCount])
+
+      const activeProjectFilter = projectFilterOptions.find(item => item.id === projectFilter) || null
+
+      // 项目被删掉后筛选条件会指向不存在的 id，列表会莫名其妙的空，这里兜回来。
+      useEffect(() => {
+        if (!state || !projectFilter) return
+        if (projectFilter === 'none') return
+        if (projects.some(project => project.id === projectFilter)) return
+        setProjectFilter('')
+      }, [state, projectFilter, projects])
       const subtitle = [
         openCount + ' 条待办未完成',
         (stats.activeProjects ?? 0) + ' 个项目进行中',
@@ -1439,21 +1481,31 @@ window.__ModuleLoader__.load({
 
         return h('div', {
           key: todo.id,
-          className: 'wb-todo' + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
+          className: 'wb-todo wb-card' + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
         },
-        h('button', {
-          className: 'wb-check' + (todo.done ? ' on' : ''),
-          title: todo.done ? '标为未完成' : '标为已完成',
-          'aria-label': todo.done ? '标为未完成' : '标为已完成',
-          disabled: busy,
-          onClick: () => toggleTodo(todo),
-        }, todo.done ? h(Icon, { name: 'check', size: 12 }) : null),
-        h('div', { className: 'wb-todo-main' },
+        h('div', { className: 'wb-todo-top' },
+          h('button', {
+            className: 'wb-check' + (todo.done ? ' on' : ''),
+            title: todo.done ? '标为未完成' : '标为已完成',
+            'aria-label': todo.done ? '标为未完成' : '标为已完成',
+            disabled: busy,
+            onClick: () => toggleTodo(todo),
+          }, todo.done ? h(Icon, { name: 'check', size: 12 }) : null),
           h('div', {
             className: 'wb-todo-title',
             title: '点击编辑',
             onClick: () => startEdit(todo),
           }, todo.title),
+          h('div', { className: 'wb-row-actions wb-todo-actions' },
+            h('button', { className: 'wb-icon-btn', title: '编辑', onClick: () => startEdit(todo) },
+              h(Icon, { name: 'edit', size: 14 })),
+            h('button', {
+              className: 'wb-icon-btn' + (armedRow ? ' danger' : ''),
+              title: armedRow ? '再点一次确认删除' : '删除',
+              disabled: busy,
+              onClick: () => requestDelete('todo', todo.id),
+            }, h(Icon, { name: armedRow ? 'alert' : 'trash', size: 14 })))),
+        h('div', { className: 'wb-todo-main' },
           todo.note ? h('p', { className: 'wb-todo-note' }, todo.note) : null,
           h('div', { className: 'wb-meta' },
             h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
@@ -1463,21 +1515,32 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
               : null,
             todo.due ? h('span', { className: 'wb-chip' + (overdue ? ' danger' : '') },
-              h(Icon, { name: 'calendar', size: 11 }), dueLabel(todo.due)) : null,
-            project
-              ? h('span', { className: 'wb-chip wb-chip-link' },
-                h(Icon, { name: 'folder', size: 11 }), project.name)
-              : null)),
-        h('div', { className: 'wb-row-actions' },
-          h('button', { className: 'wb-icon-btn', title: '编辑', onClick: () => startEdit(todo) },
-            h(Icon, { name: 'edit', size: 14 })),
-          h('button', {
-            className: 'wb-icon-btn' + (armedRow ? ' danger' : ''),
-            title: armedRow ? '再点一次确认删除' : '删除',
-            disabled: busy,
-            onClick: () => requestDelete('todo', todo.id),
-          }, h(Icon, { name: armedRow ? 'alert' : 'trash', size: 14 }))))
+              h(Icon, { name: 'calendar', size: 11 }), dueLabel(todo.due)) : null),
+          // 项目单独一行：chips 挤在一行时标题容易被压得只剩两个字。
+          project
+            ? h('button', {
+              className: 'wb-todo-project',
+              title: '只看「' + project.name + '」的待办',
+              onClick: () => { setProjectFilter(project.id); setFilter('open') },
+            },
+            h(Icon, { name: 'folder', size: 11 }),
+            h('span', { className: 'wb-todo-project-text' }, project.name))
+            : null))
       }
+
+      // 只有真的存在项目（或未关联待办）时才占一行，否则纯粹是噪声。
+      const projectFilterBar = projectFilterOptions.length <= 1
+        ? null
+        : h('div', { className: 'wb-pfilter' },
+          h('span', { className: 'wb-pfilter-label' }, h(Icon, { name: 'folder', size: 12 }), '项目'),
+          h('div', { className: 'wb-pfilter-list' }, projectFilterOptions.map(item => h('button', {
+            key: item.id || 'all',
+            className: 'wb-pfilter-chip' + (projectFilter === item.id ? ' on' : ''),
+            title: item.label + '：' + item.count + ' 条未完成',
+            onClick: () => setProjectFilter(item.id),
+          },
+          h('span', { className: 'wb-pfilter-text' }, item.label),
+          item.count > 0 ? h('b', null, item.count) : null))))
 
       const todoList = visibleTodos.length === 0
         ? h(Empty, {
@@ -1501,6 +1564,7 @@ window.__ModuleLoader__.load({
           onEdit: (item, pane) => openEditProject(item, pane),
           onDelete: item => requestDelete('project', item.id),
           onAddTodo: addTodoForProject,
+          onOpenTodos: openProjectTodos,
         })))
 
       const tabButton = (id, label, count) => h('button', {
@@ -1564,10 +1628,21 @@ window.__ModuleLoader__.load({
             : (tab === 'todos'
               ? h('div', { className: 'wb-pane' },
                 composerBar,
+                projectFilterBar,
                 h('div', { className: 'wb-list-head' },
                   h('span', null, visibleTodos.length + ' 条'),
+                  activeProjectFilter && activeProjectFilter.id
+                    ? h('button', {
+                      className: 'wb-filter-tag',
+                      title: '清除项目筛选',
+                      onClick: () => setProjectFilter(''),
+                    },
+                    h(Icon, { name: 'folder', size: 11 }),
+                    h('span', { className: 'wb-chip-text' }, activeProjectFilter.label),
+                    h(Icon, { name: 'close', size: 11 }))
+                    : null,
                   h('span', { className: 'wb-stat-spacer' }),
-                  h('span', { className: 'wb-hint' }, '点击标题可直接编辑')),
+                  h('span', { className: 'wb-hint' }, '点击卡片标题可直接编辑')),
                 todoList)
               : h('div', { className: 'wb-pane' },
                 h('div', { className: 'wb-list-head' },
@@ -1735,29 +1810,74 @@ window.__ModuleLoader__.load({
       .wb-compose-hint { margin: -2px 2px 0; font-size: 11.5px; color: var(--wb-warn); }
 
       .wb-list-head { display: flex; align-items: center; gap: 10px; color: var(--wb-faint); font-size: 12px; }
-      .wb-list { display: flex; flex-direction: column; gap: 8px; }
+      /* 待办用卡片墙：一屏能看到更多条目，类型/工时/项目这些标签也更好扫。 */
+      .wb-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 10px; align-items: stretch; }
+
+      /* 项目筛选条：横向滚动，项目多了也不撑破布局。 */
+      .wb-pfilter { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .wb-pfilter-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--wb-faint); flex: none; }
+      .wb-pfilter-list {
+        display: flex; align-items: center; gap: 6px; min-width: 0;
+        overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin;
+      }
+      .wb-pfilter-chip {
+        display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 220px;
+        font: inherit; font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+        border: 1px solid var(--wb-line); background: var(--wb-raised); color: var(--wb-faint);
+        cursor: pointer;
+      }
+      .wb-pfilter-chip:hover { border-color: var(--wb-line-strong); color: var(--wb-ink); }
+      .wb-pfilter-chip.on { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 40%, transparent); background: var(--wb-accent-soft); font-weight: 550; }
+      .wb-pfilter-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-pfilter-chip b { font-weight: 600; font-variant-numeric: tabular-nums; opacity: .8; }
+      .wb-pfilter-chip.on b { opacity: 1; }
+      .wb-filter-tag {
+        display: inline-flex; align-items: center; gap: 4px; max-width: 240px;
+        font: inherit; font-size: 11.5px; padding: 2px 8px; border-radius: 999px;
+        border: 1px solid color-mix(in srgb, var(--wb-accent) 40%, transparent);
+        background: var(--wb-accent-soft); color: var(--wb-accent); cursor: pointer;
+      }
+      .wb-filter-tag:hover { filter: brightness(.96); }
 
       .wb-todo {
-        display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px;
-        align-items: start; padding: 10px 10px 10px 12px;
-        border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-raised);
+        display: flex; flex-direction: column; gap: 6px;
+        padding: 11px 11px 10px 12px;
+        border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised);
       }
-      .wb-todo:hover { border-color: var(--wb-line-strong); }
+      .wb-todo:hover { border-color: var(--wb-line-strong); box-shadow: 0 2px 10px rgba(0,0,0,.05); }
       .wb-todo.overdue { border-left: 3px solid var(--wb-danger); padding-left: 10px; }
-      .wb-todo-editing { display: block; padding: 0; border-style: dashed; }
+      .wb-todo.done { background: var(--wb-sunken); }
+      .wb-todo.done .wb-meta { opacity: .75; }
+      .wb-todo-editing { display: block; padding: 0; border-style: dashed; grid-column: 1 / -1; }
+      .wb-todo-top { display: flex; align-items: flex-start; gap: 8px; }
+      .wb-todo-actions { margin-left: auto; flex: none; opacity: .55; transition: opacity .12s ease; }
+      .wb-todo:hover .wb-todo-actions, .wb-todo-actions:focus-within { opacity: 1; }
       .wb-check {
-        margin-top: 2px; width: 18px; height: 18px; border-radius: 6px;
+        margin-top: 2px; width: 18px; height: 18px; border-radius: 6px; flex: none;
         border: 1.5px solid var(--wb-line-strong); background: transparent;
         display: inline-flex; align-items: center; justify-content: center;
         color: transparent; cursor: pointer; padding: 0;
       }
       .wb-check:hover { border-color: var(--wb-accent); }
       .wb-check.on { background: var(--wb-accent); border-color: var(--wb-accent); color: #fff; }
-      .wb-todo-main { min-width: 0; }
-      .wb-todo-title { font-size: 13.5px; line-height: 1.5; word-break: break-word; cursor: text; }
-      .wb-todo.done .wb-todo-title { color: var(--wb-faint); text-decoration: line-through; }
-      .wb-todo-note { margin: 3px 0 0; font-size: 12px; color: var(--wb-faint); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-      .wb-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+      .wb-todo-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; }
+      .wb-todo-title {
+        flex: 1 1 auto; min-width: 0;
+        font-size: 13.5px; font-weight: 550; line-height: 1.5; word-break: break-word; cursor: text;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      .wb-todo.done .wb-todo-title { color: var(--wb-faint); text-decoration: line-through; font-weight: 400; }
+      .wb-todo-note { margin: 0; font-size: 12px; color: var(--wb-faint); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      /* 标签贴卡片底部，同一行的卡片底部对齐。 */
+      .wb-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: auto; }
+      .wb-todo-project {
+        display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+        border: 0; background: transparent; padding: 0; cursor: pointer;
+        font: inherit; font-size: 11.5px; color: var(--wb-accent);
+      }
+      .wb-todo-project:hover { text-decoration: underline; }
+      .wb-todo-project-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-todo.done .wb-todo-project { color: var(--wb-faint); }
 
       .wb-chip {
         display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
@@ -1806,12 +1926,28 @@ window.__ModuleLoader__.load({
       .wb-project-ws { display: flex; flex-wrap: wrap; gap: 5px; }
       .wb-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--wb-faint); }
       .wb-hint-block { display: block; padding: 8px 0; }
-      .wb-progress-row { display: flex; align-items: center; gap: 8px; }
+      /* 进度这一行本身是个入口：点一下就去待办里只剩这个项目。 */
+      .wb-progress-row {
+        display: flex; align-items: center; gap: 8px; width: 100%;
+        margin: -2px -6px 0; padding: 4px 6px; border: 0; border-radius: 7px;
+        background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left;
+      }
+      .wb-progress-row:hover { background: var(--wb-sunken); }
+      .wb-progress-row:hover .wb-progress-text { color: var(--wb-accent); }
+      .wb-progress-row:hover .wb-progress-go { text-decoration: underline; }
       .wb-progress { flex: 1 1 auto; height: 5px; border-radius: 999px; background: var(--wb-sunken); overflow: hidden; }
+      .wb-progress-row:hover .wb-progress { background: color-mix(in srgb, var(--wb-accent) 14%, transparent); }
       .wb-progress-fill { height: 100%; border-radius: 999px; background: var(--wb-accent); transition: width .2s ease; }
       .wb-progress-text { font-size: 11px; color: var(--wb-faint); white-space: nowrap; }
+      .wb-progress-go { display: inline-flex; align-items: center; gap: 1px; font-size: 11px; color: var(--wb-accent); white-space: nowrap; }
       .wb-project-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
       .wb-project-foot .wb-row-actions { margin-left: auto; }
+      .wb-open-link {
+        display: inline-flex; align-items: center; gap: 1px;
+        border: 0; background: transparent; padding: 0; cursor: pointer;
+        font: inherit; font-size: 11.5px; color: var(--wb-faint);
+      }
+      .wb-open-link:hover { color: var(--wb-accent); }
 
       .wb-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
       .wb-fact { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: 11.5px; color: var(--wb-faint); }
@@ -1950,6 +2086,9 @@ window.__ModuleLoader__.load({
         .wb-search { flex: 1 1 auto; }
         .wb-search-input { width: 100%; }
         .wb-projects { grid-template-columns: minmax(0, 1fr); }
+        .wb-list { grid-template-columns: minmax(0, 1fr); }
+        .wb-pfilter { align-items: flex-start; }
+        .wb-pfilter-label { padding-top: 4px; }
         .wb-select-wide { max-width: none; }
         .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
         .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
