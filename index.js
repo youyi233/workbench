@@ -218,7 +218,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.7.0',
+    version: '1.8.0',
     dataPath: service.dataPath,
   }))
 

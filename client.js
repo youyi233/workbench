@@ -39,6 +39,7 @@ window.__ModuleLoader__.load({
       upload: 'M12 16V4M8 8l4-4 4 4M4 20h16',
       drive: 'M4 4h16v16H4zM9 4v16',
       chevron: 'M9 6l6 6-6 6',
+      chart: 'M4 19V11M10 19V5M16 19v-5M20 19H3',
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
@@ -330,7 +331,7 @@ window.__ModuleLoader__.load({
         .map(kind => ({ kind, count: resources.filter(item => item.kind === kind).length }))
         .filter(item => item.count > 0)
 
-      return h('article', { className: 'wb-project' },
+      return h('article', { className: 'wb-project status-' + (project.status || 'active') },
         h('div', { className: 'wb-project-head' },
           h('div', { className: 'wb-project-title' },
             h('h3', { title: project.name }, project.name),
@@ -981,6 +982,7 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useState('open')
       const [projectStatus, setProjectStatus] = useState('all')
       const [projectFilter, setProjectFilter] = useState('')
+      const [categoryFilter, setCategoryFilter] = useState('')
       const [query, setQuery] = useState('')
       const [composer, setComposer] = useState({
         title: '',
@@ -1081,6 +1083,7 @@ window.__ModuleLoader__.load({
       const visibleTodos = useMemo(() => todos.filter(todo => {
         if (filter === 'open' && todo.done) return false
         if (filter === 'done' && !todo.done) return false
+        if (categoryFilter && todo.category !== categoryFilter) return false
         if (projectFilter === 'none') {
           if (todo.projectId) return false
         } else if (projectFilter && todo.projectId !== projectFilter) {
@@ -1091,7 +1094,7 @@ window.__ModuleLoader__.load({
           .join('\n')
           .toLowerCase()
           .includes(needle)
-      }), [todos, filter, projectFilter, needle])
+      }), [todos, filter, categoryFilter, projectFilter, needle])
 
       const visibleProjects = useMemo(() => projects.filter(project => {
         if (projectStatus !== 'all' && project.status !== projectStatus) return false
@@ -1327,6 +1330,39 @@ window.__ModuleLoader__.load({
       const openCount = stats.openTodos ?? todos.filter(todo => !todo.done).length
       const projectCount = stats.projects ?? projects.length
 
+      // 工时只在需求类待办上有意义，单独算一份：待做 / 已完成 / 逾期。
+      const reqStats = useMemo(() => {
+        const sum = list => list.reduce((total, todo) => total + (Number(todo.hours) > 0 ? Number(todo.hours) : 0), 0)
+        const requirements = todos.filter(todo => todo.category === 'requirement')
+        const open = requirements.filter(todo => !todo.done)
+        const done = requirements.filter(todo => todo.done)
+        const overdue = open.filter(todo => todo.due && todo.due < todayKey())
+        const openHours = sum(open)
+        const doneHours = sum(done)
+        return {
+          openHours,
+          doneHours,
+          overdueHours: sum(overdue),
+          totalHours: openHours + doneHours,
+          openCount: open.length,
+          doneCount: done.length,
+          overdueCount: overdue.length,
+          totalCount: requirements.length,
+          percent: openHours + doneHours > 0 ? Math.round((doneHours / (openHours + doneHours)) * 100) : 0,
+        }
+      }, [todos])
+
+      const categoryCounts = useMemo(() => {
+        const map = {}
+        todos.forEach(todo => {
+          const key = CATEGORY_ORDER.includes(todo.category) ? todo.category : 'maintenance'
+          if (!map[key]) map[key] = { open: 0, total: 0 }
+          map[key].total += 1
+          if (!todo.done) map[key].open += 1
+        })
+        return map
+      }, [todos])
+
       // 项目筛选用一排 chip：比下拉少一次点击，也能直接看到每个项目还剩几条。
       const projectFilterOptions = useMemo(() => {
         const openOf = projectId => todos.filter(todo => {
@@ -1357,19 +1393,26 @@ window.__ModuleLoader__.load({
       ].filter(Boolean).join(' · ')
 
       const statsStrip = h('div', { className: 'wb-stats' },
-        h('button', { className: 'wb-stat', onClick: () => { setTab('todos'); setFilter('open') } },
+        h('button', { className: 'wb-stat tone-ink', onClick: () => { setTab('todos'); setFilter('open') } },
           h('b', null, openCount), h('span', null, '未完成')),
         h('button', {
-          className: 'wb-stat' + ((stats.dueToday ?? 0) > 0 ? ' warn' : ''),
+          className: 'wb-stat tone-warn' + ((stats.dueToday ?? 0) > 0 ? ' lit' : ''),
           onClick: () => { setTab('todos'); setFilter('open') },
         }, h('b', null, stats.dueToday ?? 0), h('span', null, '今天到期')),
         h('button', {
-          className: 'wb-stat' + ((stats.overdue ?? 0) > 0 ? ' danger' : ''),
+          className: 'wb-stat tone-danger' + ((stats.overdue ?? 0) > 0 ? ' lit' : ''),
           onClick: () => { setTab('todos'); setFilter('open') },
         }, h('b', null, stats.overdue ?? 0), h('span', null, '逾期')),
-        h('button', { className: 'wb-stat', onClick: () => setTab('projects') },
+        h('button', {
+          className: 'wb-stat tone-accent' + (reqStats.openHours > 0 ? '' : ' dim'),
+          title: reqStats.openCount + ' 条未完成需求，合计 ' + reqStats.openHours + ' 小时',
+          onClick: () => { setTab('todos'); setFilter('open'); setCategoryFilter('requirement') },
+        },
+        h(Icon, { name: 'chart', size: 12 }),
+        h('b', null, reqStats.openHours + 'h'), h('span', null, '待做工时')),
+        h('button', { className: 'wb-stat tone-violet', onClick: () => setTab('projects') },
           h('b', null, projectCount), h('span', null, '项目')),
-        h('button', { className: 'wb-stat', onClick: () => setTab('projects') },
+        h('button', { className: 'wb-stat tone-teal', onClick: () => setTab('projects') },
           h('b', null, stats.linkedProjects ?? 0), h('span', null, '已关联工作区')),
         h('span', { className: 'wb-stat-spacer' }),
         settings?.mode === 'git'
@@ -1481,7 +1524,8 @@ window.__ModuleLoader__.load({
 
         return h('div', {
           key: todo.id,
-          className: 'wb-todo wb-card' + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
+          className: 'wb-todo wb-card cat-' + (todo.category || 'maintenance')
+            + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
         },
         h('div', { className: 'wb-todo-top' },
           h('button', {
@@ -1531,7 +1575,7 @@ window.__ModuleLoader__.load({
       // 只有真的存在项目（或未关联待办）时才占一行，否则纯粹是噪声。
       const projectFilterBar = projectFilterOptions.length <= 1
         ? null
-        : h('div', { className: 'wb-pfilter' },
+        : h('div', { className: 'wb-pfilter wb-pfilter-proj' },
           h('span', { className: 'wb-pfilter-label' }, h(Icon, { name: 'folder', size: 12 }), '项目'),
           h('div', { className: 'wb-pfilter-list' }, projectFilterOptions.map(item => h('button', {
             key: item.id || 'all',
@@ -1541,6 +1585,67 @@ window.__ModuleLoader__.load({
           },
           h('span', { className: 'wb-pfilter-text' }, item.label),
           item.count > 0 ? h('b', null, item.count) : null))))
+
+      // 类型筛选和工时统计是同一件事的两面：先按类型收窄，再点工时看待做多少。
+      const categoryFilterBar = todos.length === 0
+        ? null
+        : h('div', { className: 'wb-pfilter wb-pfilter-cat' },
+          h('span', { className: 'wb-pfilter-label' }, h(Icon, { name: 'tag', size: 12 }), '类型'),
+          h('div', { className: 'wb-pfilter-list' },
+            h('button', {
+              className: 'wb-pfilter-chip' + (categoryFilter === '' ? ' on' : ''),
+              title: '不按类型筛选',
+              onClick: () => setCategoryFilter(''),
+            }, h('span', { className: 'wb-pfilter-text' }, '全部类型')),
+            CATEGORY_ORDER.map(id => {
+              const bucket = categoryCounts[id] || { open: 0, total: 0 }
+              return h('button', {
+                key: id,
+                className: 'wb-pfilter-chip cat-' + id + (categoryFilter === id ? ' on' : ''),
+                title: CATEGORY_LABEL[id] + '：' + bucket.open + ' 条未完成（共 ' + bucket.total + ' 条）',
+                onClick: () => setCategoryFilter(categoryFilter === id ? '' : id),
+              },
+              h('i', { className: 'wb-pfilter-dot' }),
+              h('span', { className: 'wb-pfilter-text' }, CATEGORY_LABEL[id]),
+              bucket.open > 0 ? h('b', null, bucket.open) : null,
+              id === 'requirement' && reqStats.openHours > 0
+                ? h('span', { className: 'wb-pfilter-hours' }, reqStats.openHours + 'h')
+                : null)
+            })))
+
+      const filterBar = projectFilterBar || categoryFilterBar
+        ? h('div', { className: 'wb-filters' }, categoryFilterBar, projectFilterBar)
+        : null
+
+      // 需求工时：待做 / 已完成 / 逾期三格，外加一条完成占比。
+      const hoursCell = (kind, label, hours, count, onClick) => {
+        const tag = onClick ? 'button' : 'div'
+        return h(tag, {
+          className: 'wb-hours-cell ' + kind + (count === 0 ? ' zero' : ''),
+          ...(onClick ? { type: 'button', onClick, title: label + '：' + count + ' 条需求，共 ' + hours + ' 小时' } : {}),
+        },
+        h('span', { className: 'wb-hours-cell-label' }, label),
+        h('b', null, hours + 'h'),
+        h('em', null, count + ' 条'))
+      }
+
+      const hoursPanel = reqStats.totalCount === 0
+        ? null
+        : h('div', { className: 'wb-hours-panel' },
+          h('div', { className: 'wb-hours-head' },
+            h(Icon, { name: 'chart', size: 12 }),
+            h('span', { className: 'wb-hours-title' }, '需求工时'),
+            h('span', { className: 'wb-hours-sub' }, reqStats.totalCount + ' 条需求 · ' + reqStats.totalHours + 'h 合计'),
+            h('span', { className: 'wb-stat-spacer' }),
+            h('span', { className: 'wb-hours-percent' }, reqStats.percent + '% 已完成')),
+          h('div', { className: 'wb-hours-body' },
+            hoursCell('open', '待做', reqStats.openHours, reqStats.openCount,
+              () => { setFilter('open'); setCategoryFilter('requirement') }),
+            hoursCell('done', '已完成', reqStats.doneHours, reqStats.doneCount,
+              () => { setFilter('done'); setCategoryFilter('requirement') }),
+            hoursCell('overdue', '逾期', reqStats.overdueHours, reqStats.overdueCount)),
+          h('div', { className: 'wb-hours-bar' },
+            h('div', { className: 'wb-hours-bar-fill', style: { width: reqStats.percent + '%' } })))
 
       const todoList = visibleTodos.length === 0
         ? h(Empty, {
@@ -1628,7 +1733,8 @@ window.__ModuleLoader__.load({
             : (tab === 'todos'
               ? h('div', { className: 'wb-pane' },
                 composerBar,
-                projectFilterBar,
+                hoursPanel,
+                filterBar,
                 h('div', { className: 'wb-list-head' },
                   h('span', null, visibleTodos.length + ' 条'),
                   activeProjectFilter && activeProjectFilter.id
@@ -1639,6 +1745,15 @@ window.__ModuleLoader__.load({
                     },
                     h(Icon, { name: 'folder', size: 11 }),
                     h('span', { className: 'wb-chip-text' }, activeProjectFilter.label),
+                    h(Icon, { name: 'close', size: 11 }))
+                    : null,
+                  categoryFilter
+                    ? h('button', {
+                      className: 'wb-filter-tag cat-' + categoryFilter,
+                      title: '清除类型筛选',
+                      onClick: () => setCategoryFilter(''),
+                    },
+                    h('span', { className: 'wb-chip-text' }, CATEGORY_LABEL[categoryFilter]),
                     h(Icon, { name: 'close', size: 11 }))
                     : null,
                   h('span', { className: 'wb-stat-spacer' }),
@@ -1691,6 +1806,9 @@ window.__ModuleLoader__.load({
         --wb-ok: var(--dsw-alias-state-success-primary, #15803d);
         --wb-warn: var(--dsw-alias-state-warn-primary, #b45309);
         --wb-danger: var(--dsw-alias-state-error-primary, #b91c1c);
+        /* 只用于统计项和分类点的小面积强调色，不参与正文。 */
+        --wb-violet: var(--dsw-alias-state-brand-secondary, #7c5cf0);
+        --wb-teal: var(--dsw-alias-state-info-primary, #0d9488);
         --wb-radius: 10px;
         position: relative;
         display: flex;
@@ -1724,8 +1842,21 @@ window.__ModuleLoader__.load({
       .wb-stat:hover { border-color: var(--wb-line-strong); background: var(--wb-raised); }
       .wb-stat b { font-size: 14px; color: var(--wb-ink); font-variant-numeric: tabular-nums; }
       .wb-stat span { font-size: 12px; }
-      .wb-stat.warn b { color: var(--wb-warn); }
-      .wb-stat.danger b { color: var(--wb-danger); }
+      /* 每个统计项一个色相：数字上色、底色淡淡地铺一层，扫一眼就能分出是哪一类。 */
+      .wb-stat.tone-ink b { color: var(--wb-ink); }
+      .wb-stat.tone-accent b, .wb-stat.tone-accent svg { color: var(--wb-accent); }
+      .wb-stat.tone-accent { border-color: color-mix(in srgb, var(--wb-accent) 26%, transparent); background: color-mix(in srgb, var(--wb-accent) 8%, transparent); }
+      .wb-stat.tone-accent:hover { border-color: color-mix(in srgb, var(--wb-accent) 48%, transparent); }
+      .wb-stat.tone-accent.dim { border-color: var(--wb-line); background: var(--wb-sunken); }
+      .wb-stat.tone-accent.dim b, .wb-stat.tone-accent.dim svg { color: var(--wb-faint); }
+      .wb-stat.tone-warn b { color: var(--wb-warn); }
+      .wb-stat.tone-warn.lit { border-color: color-mix(in srgb, var(--wb-warn) 30%, transparent); background: color-mix(in srgb, var(--wb-warn) 7%, transparent); }
+      .wb-stat.tone-danger b { color: var(--wb-danger); }
+      .wb-stat.tone-danger.lit { border-color: color-mix(in srgb, var(--wb-danger) 32%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }
+      .wb-stat.tone-violet b { color: var(--wb-violet); }
+      .wb-stat.tone-violet { border-color: color-mix(in srgb, var(--wb-violet) 24%, transparent); background: color-mix(in srgb, var(--wb-violet) 7%, transparent); }
+      .wb-stat.tone-teal b { color: var(--wb-teal); }
+      .wb-stat.tone-teal { border-color: color-mix(in srgb, var(--wb-teal) 24%, transparent); background: color-mix(in srgb, var(--wb-teal) 7%, transparent); }
       .wb-stat.refresh { cursor: pointer; }
       .wb-stat.sync { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 30%, transparent); }
       .wb-stat.sync span { color: var(--wb-accent); }
@@ -1838,12 +1969,68 @@ window.__ModuleLoader__.load({
         background: var(--wb-accent-soft); color: var(--wb-accent); cursor: pointer;
       }
       .wb-filter-tag:hover { filter: brightness(.96); }
+      .wb-filter-tag.cat-bug { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 36%, transparent); background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
+      .wb-filter-tag.cat-maintenance { color: var(--wb-ink); border-color: var(--wb-line-strong); background: var(--wb-sunken); }
+      .wb-filters { display: flex; flex-direction: column; gap: 6px; }
+      .wb-pfilter-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-faint); flex: none; }
+      .wb-pfilter-chip.cat-requirement .wb-pfilter-dot { background: var(--wb-accent); }
+      .wb-pfilter-chip.cat-bug .wb-pfilter-dot { background: var(--wb-danger); }
+      .wb-pfilter-chip.cat-maintenance .wb-pfilter-dot { background: color-mix(in srgb, var(--wb-ink) 38%, transparent); }
+      .wb-pfilter-chip.cat-requirement.on { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 40%, transparent); background: var(--wb-accent-soft); }
+      .wb-pfilter-chip.cat-bug.on { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); background: color-mix(in srgb, var(--wb-danger) 9%, transparent); }
+      .wb-pfilter-chip.cat-maintenance.on { color: var(--wb-ink); border-color: var(--wb-line-strong); background: var(--wb-sunken); }
+      .wb-pfilter-hours { font-size: 10.5px; color: var(--wb-accent); font-variant-numeric: tabular-nums; }
+      .wb-pfilter-chip.cat-bug .wb-pfilter-hours { color: var(--wb-danger); }
+
+      /* 需求工时：三格数字 + 一条完成占比，颜色和待办卡片上的分类标签一致。 */
+      .wb-hours-panel {
+        display: flex; flex-direction: column; gap: 7px;
+        border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 8px 12px 9px;
+      }
+      .wb-hours-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--wb-faint); }
+      .wb-hours-title { font-size: 12px; font-weight: 600; color: var(--wb-ink); }
+      .wb-hours-sub { color: var(--wb-faint); }
+      .wb-hours-percent { font-size: 11.5px; color: var(--wb-ok); font-variant-numeric: tabular-nums; }
+      .wb-hours-body { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .wb-hours-cell {
+        display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0;
+        border: 0; border-radius: 9px; padding: 7px 9px; text-align: left;
+        font: inherit; color: var(--wb-faint); background: var(--wb-sunken);
+      }
+      .wb-hours-cell-label { font-size: 11.5px; }
+      .wb-hours-cell b { font-size: 15px; font-variant-numeric: tabular-nums; }
+      .wb-hours-cell em { margin-left: auto; font-size: 11px; font-style: normal; opacity: .8; }
+      button.wb-hours-cell { cursor: pointer; }
+      button.wb-hours-cell:hover { box-shadow: inset 0 0 0 1px var(--wb-line-strong); }
+      .wb-hours-cell.open { background: color-mix(in srgb, var(--wb-accent) 9%, transparent); }
+      .wb-hours-cell.open b { color: var(--wb-accent); }
+      .wb-hours-cell.done { background: color-mix(in srgb, var(--wb-ok) 9%, transparent); }
+      .wb-hours-cell.done b { color: var(--wb-ok); }
+      .wb-hours-cell.overdue { background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
+      .wb-hours-cell.overdue b { color: var(--wb-danger); }
+      .wb-hours-cell.zero { background: var(--wb-sunken); }
+      .wb-hours-cell.zero b { color: var(--wb-faint); }
+      .wb-hours-bar { height: 4px; border-radius: 999px; background: var(--wb-sunken); overflow: hidden; }
+      .wb-hours-bar-fill {
+        height: 100%; border-radius: 999px; transition: width .2s ease;
+        background: linear-gradient(90deg, var(--wb-ok), color-mix(in srgb, var(--wb-ok) 55%, var(--wb-accent)));
+      }
 
       .wb-todo {
+        position: relative; overflow: hidden;
         display: flex; flex-direction: column; gap: 6px;
-        padding: 11px 11px 10px 12px;
+        padding: 13px 11px 10px 12px;
         border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised);
       }
+      /* 卡片顶边用类型色标出来，一屏几十张也能快速分组。 */
+      .wb-todo::before {
+        content: ''; position: absolute; inset: 0 0 auto; height: 2px;
+        background: var(--wb-line-strong);
+      }
+      .wb-todo.cat-requirement::before { background: linear-gradient(90deg, var(--wb-accent), color-mix(in srgb, var(--wb-accent) 18%, transparent)); }
+      .wb-todo.cat-bug::before { background: linear-gradient(90deg, var(--wb-danger), color-mix(in srgb, var(--wb-danger) 18%, transparent)); }
+      .wb-todo.cat-maintenance::before { background: linear-gradient(90deg, color-mix(in srgb, var(--wb-ink) 26%, transparent), transparent); }
+      .wb-todo.done::before { opacity: .35; }
       .wb-todo:hover { border-color: var(--wb-line-strong); box-shadow: 0 2px 10px rgba(0,0,0,.05); }
       .wb-todo.overdue { border-left: 3px solid var(--wb-danger); padding-left: 10px; }
       .wb-todo.done { background: var(--wb-sunken); }
@@ -1910,9 +2097,18 @@ window.__ModuleLoader__.load({
 
       .wb-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
       .wb-project {
+        position: relative; overflow: hidden;
         display: flex; flex-direction: column; gap: 10px;
-        border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 14px;
+        border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 16px 14px 14px;
       }
+      /* 顶边按状态上色：进行中绿、暂停橙、已完成灰。 */
+      .wb-project::before {
+        content: ''; position: absolute; inset: 0 0 auto; height: 3px;
+        background: var(--wb-line);
+      }
+      .wb-project.status-active::before { background: linear-gradient(90deg, var(--wb-ok), color-mix(in srgb, var(--wb-ok) 15%, transparent)); }
+      .wb-project.status-paused::before { background: linear-gradient(90deg, var(--wb-warn), color-mix(in srgb, var(--wb-warn) 15%, transparent)); }
+      .wb-project.status-done::before { background: linear-gradient(90deg, color-mix(in srgb, var(--wb-ink) 30%, transparent), transparent); }
       .wb-project:hover { border-color: var(--wb-line-strong); }
       .wb-project-head { display: flex; align-items: flex-start; gap: 8px; }
       .wb-project-title { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1937,7 +2133,7 @@ window.__ModuleLoader__.load({
       .wb-progress-row:hover .wb-progress-go { text-decoration: underline; }
       .wb-progress { flex: 1 1 auto; height: 5px; border-radius: 999px; background: var(--wb-sunken); overflow: hidden; }
       .wb-progress-row:hover .wb-progress { background: color-mix(in srgb, var(--wb-accent) 14%, transparent); }
-      .wb-progress-fill { height: 100%; border-radius: 999px; background: var(--wb-accent); transition: width .2s ease; }
+      .wb-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--wb-accent), var(--wb-teal)); transition: width .2s ease; }
       .wb-progress-text { font-size: 11px; color: var(--wb-faint); white-space: nowrap; }
       .wb-progress-go { display: inline-flex; align-items: center; gap: 1px; font-size: 11px; color: var(--wb-accent); white-space: nowrap; }
       .wb-project-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
@@ -2089,6 +2285,10 @@ window.__ModuleLoader__.load({
         .wb-list { grid-template-columns: minmax(0, 1fr); }
         .wb-pfilter { align-items: flex-start; }
         .wb-pfilter-label { padding-top: 4px; }
+        .wb-hours-body { gap: 6px; }
+        .wb-hours-cell { padding: 6px 7px; gap: 4px; }
+        .wb-hours-cell b { font-size: 14px; }
+        .wb-hours-cell em { font-size: 10.5px; }
         .wb-select-wide { max-width: none; }
         .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
         .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
