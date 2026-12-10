@@ -1,0 +1,62 @@
+{
+  "name": "dsh-workbench",
+  "version": "1.0.0",
+  "description": "A DSH workbench for hand-written todos and projects, where every project can link to DSH workspaces and stay in sync with them.",
+  "type": "module",
+  "license": "MIT",
+  "author": "youyi233",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/youyi233/workbench.git"
+  },
+  "homepage": "https://github.com/youyi233/workbench#readme",
+  "bugs": {
+    "url": "https://github.com/youyi233/workbench/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --test",
+    "test": "node --test"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.3",
+    "node": ">=22"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "workbench",
+    "todo",
+    "project",
+    "workspace"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  }
+}

@@ -1,0 +1,215 @@
+import { createWorkbenchService } from './lib/service.js'
+import { WorkbenchError } from './lib/util.js'
+
+export const name = 'dsh-workbench'
+export const inject = ['connection', 'workspaceRegistry']
+
+const API = '/api/workbench'
+const MAX_BODY_BYTES = 512 * 1024
+
+function json(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
+
+async function readJson(request) {
+  const declared = Number(request.headers.get('content-length') || 0)
+  if (declared > MAX_BODY_BYTES) {
+    throw new WorkbenchError('请求内容过大。', 'BODY_TOO_LARGE', 413)
+  }
+  const text = await request.text()
+  if (text.length > MAX_BODY_BYTES) {
+    throw new WorkbenchError('请求内容过大。', 'BODY_TOO_LARGE', 413)
+  }
+  if (!text.trim()) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new WorkbenchError('请求内容不是有效的 JSON。', 'INVALID_JSON', 400)
+  }
+}
+
+function failure(error) {
+  const status = Number.isInteger(error?.status) ? error.status : 500
+  return json({
+    error: error?.message || '操作失败。',
+    code: error?.code || 'INTERNAL_ERROR',
+  }, status)
+}
+
+function installTools(ctx, service) {
+  const output = {
+    schema: { type: 'object', additionalProperties: true },
+    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+  }
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'workbench',
+    description: '读写 DSH 工作台：查看待办和项目，新增/更新/完成/删除待办，新增/更新/删除项目，列出可关联的 DSH 工作区。项目和待办都保存在本机。',
+    output,
+    parameters: {
+      type: 'object',
+      required: ['action'],
+      additionalProperties: false,
+      properties: {
+        action: {
+          type: 'string',
+          enum: [
+            'state',
+            'workspaces',
+            'addtodo',
+            'updatetodo',
+            'donetodo',
+            'removetodo',
+            'addproject',
+            'updateproject',
+            'removeproject',
+          ],
+          description: 'state: 读取全部待办和项目；workspaces: 列出可关联的 DSH 工作区；addtodo: 新增待办；updatetodo: 更新待办；donetodo: 勾选完成/取消完成；removetodo: 删除待办；addproject: 新增项目；updateproject: 更新项目；removeproject: 删除项目。',
+        },
+        id: { type: 'string', description: '待办或项目的 ID。' },
+        title: { type: 'string', description: '待办标题。' },
+        note: { type: 'string', description: '待办备注。' },
+        priority: { type: 'string', enum: ['low', 'normal', 'high'], description: '待办优先级。' },
+        due: { type: 'string', description: '截止日期，格式 YYYY-MM-DD；空字符串表示不设截止日期。' },
+        projectId: { type: 'string', description: '待办关联的项目 ID，空字符串表示不关联。' },
+        done: { type: 'boolean', description: '待办是否已完成。' },
+        name: { type: 'string', description: '项目名称。' },
+        description: { type: 'string', description: '项目描述。' },
+        status: { type: 'string', enum: ['active', 'paused', 'done'], description: '项目状态。' },
+        workspaces: {
+          type: 'array',
+          items: { type: 'object', additionalProperties: true },
+          description: '项目关联的 DSH 工作区，每项 {path, title?, id?}，path 必须是绝对路径。',
+        },
+      },
+    },
+    async execute(args = {}) {
+      switch (args.action) {
+        case 'state':
+          return service.view()
+        case 'workspaces':
+          return { workspaces: await service.listWorkspaces() }
+        case 'addtodo':
+          return service.createTodo({
+            title: args.title,
+            note: args.note,
+            priority: args.priority,
+            due: args.due,
+            projectId: args.projectId,
+          })
+        case 'updatetodo':
+          return service.updateTodo({
+            id: args.id,
+            title: args.title,
+            note: args.note,
+            priority: args.priority,
+            due: args.due,
+            projectId: args.projectId,
+            done: args.done,
+          })
+        case 'donetodo':
+          return service.updateTodo({ id: args.id, done: args.done !== false })
+        case 'removetodo':
+          return service.removeTodo({ id: args.id })
+        case 'addproject':
+          return service.createProject({
+            name: args.name,
+            description: args.description,
+            status: args.status,
+            workspaces: args.workspaces,
+          })
+        case 'updateproject':
+          return service.updateProject({
+            id: args.id,
+            name: args.name,
+            description: args.description,
+            status: args.status,
+            workspaces: args.workspaces,
+          })
+        case 'removeproject':
+          return service.removeProject({ id: args.id })
+        default:
+          throw new WorkbenchError(`未知操作：${args.action}`, 'UNKNOWN_ACTION')
+      }
+    },
+  }))
+}
+
+export function apply(ctx, config = {}) {
+  const service = createWorkbenchService({ ctx, options: config })
+
+  function route(path, methods, handler) {
+    ctx.effect(() => ctx.connection.fetch.register({
+      path: API + path,
+      methods: Array.isArray(methods) ? methods : [methods],
+      requestBody: 'buffered',
+      async fetch(request) {
+        try {
+          // Only GET is readable from a plain link; every write must carry the
+          // action header so a stray form post cannot change the workbench.
+          if (request.method !== 'GET' && request.headers.get('X-Workbench-Action') !== '1') {
+            return json({ error: '无效的操作请求。', code: 'ACTION_HEADER_REQUIRED' }, 403)
+          }
+          return await handler(request)
+        } catch (error) {
+          return failure(error)
+        }
+      },
+    }))
+  }
+
+  route('/health', 'GET', async () => json({
+    ok: true,
+    plugin: name,
+    version: '1.0.0',
+    dataPath: service.dataPath,
+  }))
+
+  route('/state', 'GET', async () => json(await service.view()))
+
+  route('/workspaces', 'GET', async () => json({
+    workspaces: await service.listWorkspaces(),
+  }))
+
+  route('/todo/create', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.createTodo(body))
+  })
+
+  route('/todo/update', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.updateTodo(body))
+  })
+
+  route('/todo/remove', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.removeTodo(body))
+  })
+
+  route('/project/create', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.createProject(body))
+  })
+
+  route('/project/update', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.updateProject(body))
+  })
+
+  route('/project/remove', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.removeProject(body))
+  })
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['tools'], toolCtx => installTools(toolCtx, service))
+  } else if (ctx.tools?.register) {
+    installTools(ctx, service)
+  }
+}

@@ -1,0 +1,1094 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-workbench',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState } = React
+    const API = '/api/workbench'
+
+    const ICONS = {
+      check: 'm4 12 5 5L20 6',
+      plus: 'M12 5v14M5 12h14',
+      trash: 'M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6',
+      edit: 'M4 20h4l10-10-4-4L4 16zM14 6l4 4',
+      calendar: 'M4 6h16v14H4zM4 10h16M9 3v4M15 3v4',
+      folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      layers: 'm12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5',
+      clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+      refresh: 'M20 11a8 8 0 0 0-14.9-4M4 4v5h5M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5',
+      close: 'M6 6l12 12M18 6 6 18',
+      alert: 'M12 4 2.6 20h18.8L12 4zM12 10v4M12 17.2v.2',
+      note: 'M5 4h14v16H5zM8 9h8M8 13h8M8 17h4',
+      search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4',
+      dot: 'M12 12h.01',
+      inbox: 'M4 13h4l2 3h4l2-3h4M4 13 6 5h12l2 8v6H4z',
+    }
+
+    const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
+    const STATUS_LABEL = { active: '进行中', paused: '暂停', done: '已完成' }
+    const FILTERS = [
+      { id: 'open', label: '未完成' },
+      { id: 'all', label: '全部' },
+      { id: 'done', label: '已完成' },
+    ]
+
+    function Icon({ name, size = 16, className = '' }) {
+      return h('svg', {
+        className,
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      }, h('path', { d: ICONS[name] || ICONS.dot }))
+    }
+
+    function SidebarIcon({ size = 18 }) {
+      return h('span', { className: 'wb-side-icon' },
+        h('svg', {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.9,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('rect', { x: 3.2, y: 4, width: 4.8, height: 16, rx: 1.6 }),
+        h('rect', { x: 9.6, y: 4, width: 4.8, height: 10, rx: 1.6 }),
+        h('rect', { x: 16, y: 4, width: 4.8, height: 13, rx: 1.6 })))
+    }
+
+    async function api(path, body, signal) {
+      const method = body === undefined ? 'GET' : 'POST'
+      const headers = { Accept: 'application/json' }
+      if (method === 'POST') {
+        headers['Content-Type'] = 'application/json'
+        headers['X-Workbench-Action'] = '1'
+      }
+      const response = await fetch(API + path, {
+        method,
+        headers,
+        body: method === 'POST' ? JSON.stringify(body) : undefined,
+        signal,
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        const error = new Error(data.error || '请求失败（' + response.status + '）')
+        error.code = data.code
+        error.status = response.status
+        throw error
+      }
+      return data
+    }
+
+    function todayKey() {
+      const now = new Date()
+      const month = String(now.getMonth() + 1).padStart(2, '0')
+      const day = String(now.getDate()).padStart(2, '0')
+      return now.getFullYear() + '-' + month + '-' + day
+    }
+
+    function dayDiff(due) {
+      const today = todayKey()
+      if (!due) return 0
+      const left = new Date(today + 'T00:00:00').getTime()
+      const right = new Date(due + 'T00:00:00').getTime()
+      if (Number.isNaN(right)) return 0
+      return Math.round((right - left) / 86400000)
+    }
+
+    function dueLabel(due) {
+      const diff = dayDiff(due)
+      if (diff === 0) return '今天到期'
+      if (diff === 1) return '明天到期'
+      if (diff === -1) return '逾期 1 天'
+      if (diff < -1) return '逾期 ' + (-diff) + ' 天'
+      if (diff <= 7) return diff + ' 天后到期'
+      return due.slice(5).replace('-', ' 月 ') + ' 日到期'
+    }
+
+    function shortTime(iso) {
+      if (!iso) return ''
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return month + '/' + day
+    }
+
+    function pathKey(value) {
+      return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    }
+
+    function basename(value) {
+      const parts = String(value || '').replace(/\\/g, '/').split('/').filter(Boolean)
+      return parts[parts.length - 1] || String(value || '')
+    }
+
+    function isAbsolutePath(value) {
+      return /^[A-Za-z]:[\\/]/.test(value) || String(value).startsWith('/') || String(value).startsWith('\\\\')
+    }
+
+    function workspaceState(workspace) {
+      if (!workspace.exists) return { tone: 'danger', text: '路径失效' }
+      if (!workspace.registered) return { tone: 'warn', text: '未登记' }
+      return { tone: 'ok', text: '已关联' }
+    }
+
+    function Empty({ icon = 'inbox', title, hint }) {
+      return h('div', { className: 'wb-empty' },
+        h('div', { className: 'wb-empty-icon' }, h(Icon, { name: icon, size: 22 })),
+        h('p', { className: 'wb-empty-title' }, title),
+        hint ? h('p', { className: 'wb-empty-hint' }, hint) : null)
+    }
+
+    function TodoEditor({ draft, projects, onChange, onSave, onCancel }) {
+      const set = patch => onChange({ ...draft, ...patch })
+      return h('div', { className: 'wb-editor' },
+        h('input', {
+          className: 'wb-input wb-input-title',
+          value: draft.title,
+          autoFocus: true,
+          placeholder: '待办标题',
+          onChange: event => set({ title: event.target.value }),
+          onKeyDown: event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              onSave()
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              onCancel()
+            }
+          },
+        }),
+        h('textarea', {
+          className: 'wb-input wb-textarea',
+          value: draft.note,
+          rows: 3,
+          placeholder: '备注（可选）',
+          onChange: event => set({ note: event.target.value }),
+        }),
+        h('div', { className: 'wb-editor-row' },
+          h('label', { className: 'wb-field' },
+            h('span', null, '优先级'),
+            h('select', {
+              className: 'wb-input',
+              value: draft.priority,
+              onChange: event => set({ priority: event.target.value }),
+            }, h('option', { value: 'high' }, '高'), h('option', { value: 'normal' }, '中'), h('option', { value: 'low' }, '低'))),
+          h('label', { className: 'wb-field' },
+            h('span', null, '截止日期'),
+            h('input', {
+              className: 'wb-input',
+              type: 'date',
+              value: draft.due,
+              onChange: event => set({ due: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '所属项目'),
+            h('select', {
+              className: 'wb-input',
+              value: draft.projectId,
+              onChange: event => set({ projectId: event.target.value }),
+            },
+            h('option', { value: '' }, '不关联项目'),
+            projects.map(project => h('option', { key: project.id, value: project.id }, project.name))))),
+        h('div', { className: 'wb-editor-actions' },
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onCancel }, '取消'),
+          h('button', { className: 'wb-btn wb-btn-primary', onClick: onSave, disabled: !draft.title.trim() }, Icon({ name: 'check', size: 14 }), '保存')))
+    }
+
+    function ProjectCard({ project, todos, armed, onEdit, onDelete, onAddTodo }) {
+      const counts = project.counts || { total: 0, open: 0, done: 0 }
+      const percent = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0
+      return h('article', { className: 'wb-project' },
+        h('div', { className: 'wb-project-head' },
+          h('div', { className: 'wb-project-title' },
+            h('h3', { title: project.name }, project.name),
+            h('span', { className: 'wb-pill ' + project.status }, STATUS_LABEL[project.status] || '进行中')),
+          h('div', { className: 'wb-row-actions' },
+            h('button', { className: 'wb-icon-btn', title: '编辑项目', onClick: () => onEdit(project) }, Icon({ name: 'edit', size: 14 })),
+            h('button', {
+              className: 'wb-icon-btn' + (armed ? ' danger' : ''),
+              title: armed ? '再点一次确认删除' : '删除项目',
+              onClick: () => onDelete(project),
+            }, Icon({ name: armed ? 'alert' : 'trash', size: 14 })))),
+        project.description ? h('p', { className: 'wb-project-desc' }, project.description) : null,
+        h('div', { className: 'wb-project-ws' },
+          project.workspaces.length === 0
+            ? h('span', { className: 'wb-hint' }, Icon({ name: 'layers', size: 12 }), '未关联 DSH 工作区')
+            : project.workspaces.map(workspace => {
+              const state = workspaceState(workspace)
+              return h('span', {
+                key: workspace.path,
+                className: 'wb-chip wb-chip-ws ' + state.tone,
+                title: workspace.path + '\n' + state.text,
+              },
+              Icon({ name: 'layers', size: 11 }),
+              h('span', { className: 'wb-chip-text' }, workspace.title),
+              h('span', { className: 'wb-dot ' + state.tone }))
+            })),
+        counts.total > 0
+          ? h('div', { className: 'wb-progress-row' },
+            h('div', { className: 'wb-progress' }, h('div', { className: 'wb-progress-fill', style: { width: percent + '%' } })),
+            h('span', { className: 'wb-progress-text' }, counts.done + '/' + counts.total + ' 已完成'))
+          : h('p', { className: 'wb-hint' }, '暂无待办'),
+        h('div', { className: 'wb-project-foot' },
+          h('span', { className: 'wb-hint' }, counts.open > 0 ? counts.open + ' 条未完成' : '没有未完成待办'),
+          h('div', { className: 'wb-row-actions' },
+            h('button', { className: 'wb-btn wb-btn-ghost', onClick: () => onAddTodo(project) }, Icon({ name: 'plus', size: 13 }), '添加待办'))))
+    }
+
+    function ProjectDialog({ dialog, workspaces, todos, onChange, onSave, onClose }) {
+      const draft = dialog.draft
+      const [manual, setManual] = useState('')
+      const [manualError, setManualError] = useState('')
+      const selected = draft.workspaces || []
+
+      useEffect(() => {
+        const onKey = event => {
+          if (event.key === 'Escape') onClose()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [onClose])
+
+      const set = patch => onChange({ ...draft, ...patch })
+      const isSelected = path => selected.some(item => pathKey(item.path) === pathKey(path))
+
+      const toggle = workspace => {
+        const next = isSelected(workspace.path)
+          ? selected.filter(item => pathKey(item.path) !== pathKey(workspace.path))
+          : [...selected, { id: workspace.id, title: workspace.title, path: workspace.path }]
+        set({ workspaces: next })
+      }
+
+      const addManual = () => {
+        const value = manual.trim()
+        if (!value) return
+        if (!isAbsolutePath(value)) {
+          setManualError('请填写绝对路径，例如 D:\\projects\\demo')
+          return
+        }
+        if (isSelected(value)) {
+          setManualError('这个路径已经关联过了。')
+          return
+        }
+        setManualError('')
+        set({ workspaces: [...selected, { id: value, title: basename(value), path: value }] })
+        setManual('')
+      }
+
+      const linkedTodos = todos.filter(todo => draft.id && todo.projectId === draft.id)
+
+      return h('div', {
+        className: 'wb-overlay',
+        onMouseDown: event => {
+          if (event.target === event.currentTarget) onClose()
+        },
+      },
+      h('div', { className: 'wb-dialog', role: 'dialog', 'aria-modal': true },
+        h('div', { className: 'wb-dialog-head' },
+          h('h2', null, dialog.mode === 'edit' ? '编辑项目' : '新建项目'),
+          h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
+        h('div', { className: 'wb-dialog-body' },
+          h('label', { className: 'wb-field' },
+            h('span', null, '项目名称'),
+            h('input', {
+              className: 'wb-input wb-input-title',
+              value: draft.name,
+              autoFocus: true,
+              placeholder: '例如：神火商城 · 退货流程改造',
+              onChange: event => set({ name: event.target.value }),
+            })),
+          h('label', { className: 'wb-field' },
+            h('span', null, '描述'),
+            h('textarea', {
+              className: 'wb-input wb-textarea',
+              value: draft.description,
+              rows: 3,
+              placeholder: '这个项目要做什么、卡在哪、下一步是什么',
+              onChange: event => set({ description: event.target.value }),
+            })),
+          h('label', { className: 'wb-field' },
+            h('span', null, '状态'),
+            h('div', { className: 'wb-seg' },
+              ['active', 'paused', 'done'].map(status => h('button', {
+                key: status,
+                className: 'wb-seg-item' + (draft.status === status ? ' on' : ''),
+                onClick: () => set({ status }),
+              }, STATUS_LABEL[status])))),
+
+          h('div', { className: 'wb-section' },
+            h('div', { className: 'wb-section-head' },
+              h('h3', null, '关联 DSH 工作区'),
+              h('span', { className: 'wb-hint' }, selected.length + ' 个已选')),
+            h('p', { className: 'wb-section-hint' },
+              '勾选 DSH 里已登记的工作区，项目会记住它对应的代码目录；工作区被移出 DSH 或目录不存在时，项目卡片上会给出提示。'),
+            workspaces.length === 0
+              ? h('p', { className: 'wb-hint wb-hint-block' }, 'DSH 还没有登记任何工作区，可以先在 DSH 里打开一个目录。')
+              : h('div', { className: 'wb-ws-list' },
+                workspaces.map(workspace => h('button', {
+                  key: workspace.path,
+                  className: 'wb-ws-item' + (isSelected(workspace.path) ? ' on' : ''),
+                  onClick: () => toggle(workspace),
+                },
+                h('span', { className: 'wb-ws-box' }, isSelected(workspace.path) ? Icon({ name: 'check', size: 11 }) : null),
+                h('span', { className: 'wb-ws-text' },
+                  h('span', { className: 'wb-ws-name' }, workspace.title),
+                  h('span', { className: 'wb-ws-path' }, workspace.path))))),
+
+            h('div', { className: 'wb-manual' },
+              h('input', {
+                className: 'wb-input',
+                value: manual,
+                placeholder: '手动添加工作区路径（绝对路径）',
+                onChange: event => {
+                  setManual(event.target.value)
+                  setManualError('')
+                },
+                onKeyDown: event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    addManual()
+                  }
+                },
+              }),
+              h('button', { className: 'wb-btn wb-btn-ghost', onClick: addManual, disabled: !manual.trim() }, Icon({ name: 'plus', size: 13 }), '添加')),
+            manualError ? h('p', { className: 'wb-error-text' }, manualError) : null,
+
+            selected.length > 0
+              ? h('div', { className: 'wb-selected' },
+                selected.map(workspace => h('span', { key: workspace.path, className: 'wb-chip wb-chip-ws', title: workspace.path },
+                  Icon({ name: 'layers', size: 11 }),
+                  h('span', { className: 'wb-chip-text' }, workspace.title),
+                  h('button', {
+                    className: 'wb-chip-x',
+                    title: '取消关联',
+                    onClick: () => set({ workspaces: selected.filter(item => pathKey(item.path) !== pathKey(workspace.path)) }),
+                  }, Icon({ name: 'close', size: 10 })))))
+              : null),
+
+          dialog.mode === 'edit' && linkedTodos.length > 0
+            ? h('div', { className: 'wb-section' },
+              h('div', { className: 'wb-section-head' }, h('h3', null, '项目里的待办'), h('span', { className: 'wb-hint' }, linkedTodos.length + ' 条')),
+              h('ul', { className: 'wb-mini-list' },
+                linkedTodos.slice(0, 6).map(todo => h('li', { key: todo.id, className: todo.done ? 'done' : '' },
+                  h('span', { className: 'wb-mini-dot' }),
+                  h('span', { className: 'wb-mini-text' }, todo.title),
+                  todo.due ? h('span', { className: 'wb-mini-meta' }, shortTime(todo.due + 'T00:00:00')) : null)),
+                linkedTodos.length > 6 ? h('li', { className: 'wb-mini-more' }, '还有 ' + (linkedTodos.length - 6) + ' 条') : null))
+            : null),
+
+        h('div', { className: 'wb-dialog-foot' },
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '取消'),
+          h('button', {
+            className: 'wb-btn wb-btn-primary',
+            onClick: onSave,
+            disabled: !draft.name.trim(),
+          }, dialog.mode === 'edit' ? '保存' : '创建项目'))))
+    }
+
+    function Panel() {
+      const [state, setState] = useState(null)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [tab, setTab] = useState('todos')
+      const [filter, setFilter] = useState('open')
+      const [projectStatus, setProjectStatus] = useState('all')
+      const [projectFilter, setProjectFilter] = useState('')
+      const [query, setQuery] = useState('')
+      const [composer, setComposer] = useState({ title: '', priority: 'normal', due: '', projectId: '' })
+      const [editor, setEditor] = useState(null)
+      const [dialog, setDialog] = useState(null)
+      const [armed, setArmed] = useState('')
+      const [toast, setToast] = useState(null)
+      const titleRef = useRef(null)
+      const toastTimer = useRef(0)
+
+      const flash = useCallback((text, tone = 'ok') => {
+        setToast({ text, tone })
+        window.clearTimeout(toastTimer.current)
+        toastTimer.current = window.setTimeout(() => setToast(null), 2800)
+      }, [])
+
+      useEffect(() => () => window.clearTimeout(toastTimer.current), [])
+
+      const load = useCallback(async (silent = false) => {
+        if (!silent) setBusy(true)
+        try {
+          const data = await api('/state')
+          setState(data)
+          setError('')
+        } catch (loadError) {
+          setError(loadError.message)
+        } finally {
+          if (!silent) setBusy(false)
+        }
+      }, [])
+
+      useEffect(() => {
+        load(true)
+        const onFocus = () => load(true)
+        window.addEventListener('focus', onFocus)
+        return () => window.removeEventListener('focus', onFocus)
+      }, [load])
+
+      const act = useCallback(async (path, body, okText) => {
+        setBusy(true)
+        try {
+          const data = await api(path, body)
+          setState(data)
+          setError('')
+          if (okText) flash(okText)
+          return data
+        } catch (actionError) {
+          setError(actionError.message)
+          flash(actionError.message, 'error')
+          return null
+        } finally {
+          setBusy(false)
+        }
+      }, [flash])
+
+      useEffect(() => {
+        if (!armed) return
+        const timer = window.setTimeout(() => setArmed(''), 4000)
+        return () => window.clearTimeout(timer)
+      }, [armed])
+
+      const todos = state?.todos ?? []
+      const projects = state?.projects ?? []
+      const workspaces = state?.workspaces ?? []
+      const stats = state?.stats ?? {}
+      const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+      const needle = query.trim().toLowerCase()
+
+      const visibleTodos = useMemo(() => todos.filter(todo => {
+        if (filter === 'open' && todo.done) return false
+        if (filter === 'done' && !todo.done) return false
+        if (projectFilter === 'none') {
+          if (todo.projectId) return false
+        } else if (projectFilter && todo.projectId !== projectFilter) {
+          return false
+        }
+        if (!needle) return true
+        return (todo.title + '\n' + todo.note).toLowerCase().includes(needle)
+      }), [todos, filter, projectFilter, needle])
+
+      const visibleProjects = useMemo(() => projects.filter(project => {
+        if (projectStatus !== 'all' && project.status !== projectStatus) return false
+        if (!needle) return true
+        return (project.name + '\n' + project.description + '\n' + project.workspaces.map(item => item.path).join('\n'))
+          .toLowerCase()
+          .includes(needle)
+      }), [projects, projectStatus, needle])
+
+      const addTodo = async () => {
+        const title = composer.title.trim()
+        if (!title) {
+          titleRef.current?.focus()
+          return
+        }
+        const data = await act('/todo/create', {
+          title,
+          priority: composer.priority,
+          due: composer.due,
+          projectId: composer.projectId,
+        }, '已添加待办')
+        if (data) setComposer(current => ({ ...current, title: '', due: '' }))
+      }
+
+      const toggleTodo = todo => act('/todo/update', { id: todo.id, done: !todo.done })
+
+      const startEdit = todo => setEditor({
+        id: todo.id,
+        draft: {
+          title: todo.title,
+          note: todo.note || '',
+          priority: todo.priority || 'normal',
+          due: todo.due || '',
+          projectId: todo.projectId || '',
+        },
+      })
+
+      const saveEdit = async () => {
+        if (!editor) return
+        const data = await act('/todo/update', { id: editor.id, ...editor.draft }, '已保存')
+        if (data) setEditor(null)
+      }
+
+      const requestDelete = (kind, id) => {
+        const key = kind + ':' + id
+        if (armed === key) {
+          setArmed('')
+          if (kind === 'todo') {
+            act('/todo/remove', { id }, '已删除待办')
+          } else {
+            act('/project/remove', { id }, '已删除项目')
+          }
+          return
+        }
+        setArmed(key)
+        flash(kind === 'todo' ? '再点一次即可删除这条待办' : '再点一次即可删除这个项目', 'warn')
+      }
+
+      const openCreateProject = () => setDialog({
+        mode: 'create',
+        draft: { id: '', name: '', description: '', status: 'active', workspaces: [] },
+      })
+
+      const openEditProject = project => setDialog({
+        mode: 'edit',
+        draft: {
+          id: project.id,
+          name: project.name,
+          description: project.description,
+          status: project.status,
+          workspaces: project.workspaces.map(item => ({ id: item.id, title: item.title, path: item.path })),
+        },
+      })
+
+      const saveProject = async () => {
+        if (!dialog) return
+        const draft = dialog.draft
+        if (!draft.name.trim()) return
+        const payload = {
+          name: draft.name,
+          description: draft.description,
+          status: draft.status,
+          workspaces: draft.workspaces,
+        }
+        const data = dialog.mode === 'edit'
+          ? await act('/project/update', { id: draft.id, ...payload }, '项目已更新')
+          : await act('/project/create', payload, '项目已创建')
+        if (data) setDialog(null)
+      }
+
+      const addTodoForProject = project => {
+        setComposer(current => ({ ...current, projectId: project.id }))
+        setTab('todos')
+        setFilter('open')
+        window.setTimeout(() => titleRef.current?.focus(), 0)
+      }
+
+      const openCount = stats.openTodos ?? todos.filter(todo => !todo.done).length
+      const projectCount = stats.projects ?? projects.length
+      const subtitle = [
+        openCount + ' 条待办未完成',
+        (stats.activeProjects ?? 0) + ' 个项目进行中',
+        (stats.overdue ?? 0) > 0 ? (stats.overdue + ' 条已逾期') : '',
+      ].filter(Boolean).join(' · ')
+
+      const statsStrip = h('div', { className: 'wb-stats' },
+        h('button', { className: 'wb-stat', onClick: () => { setTab('todos'); setFilter('open') } },
+          h('b', null, openCount), h('span', null, '未完成')),
+        h('button', {
+          className: 'wb-stat' + ((stats.dueToday ?? 0) > 0 ? ' warn' : ''),
+          onClick: () => { setTab('todos'); setFilter('open') },
+        }, h('b', null, stats.dueToday ?? 0), h('span', null, '今天到期')),
+        h('button', {
+          className: 'wb-stat' + ((stats.overdue ?? 0) > 0 ? ' danger' : ''),
+          onClick: () => { setTab('todos'); setFilter('open') },
+        }, h('b', null, stats.overdue ?? 0), h('span', null, '逾期')),
+        h('button', { className: 'wb-stat', onClick: () => setTab('projects') },
+          h('b', null, projectCount), h('span', null, '项目')),
+        h('button', { className: 'wb-stat', onClick: () => setTab('projects') },
+          h('b', null, stats.linkedProjects ?? 0), h('span', null, '已关联工作区')),
+        h('span', { className: 'wb-stat-spacer' }),
+        h('button', { className: 'wb-stat refresh', onClick: () => load(false), disabled: busy, title: '重新读取数据' },
+          h(Icon, { name: 'refresh', size: 13 }), h('span', null, busy ? '同步中' : '刷新')))
+
+      const composerBar = h('div', { className: 'wb-composer' },
+        h('input', {
+          ref: titleRef,
+          className: 'wb-input wb-composer-title',
+          value: composer.title,
+          placeholder: '记一条待办，回车保存…',
+          onChange: event => setComposer(current => ({ ...current, title: event.target.value })),
+          onKeyDown: event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              addTodo()
+            }
+          },
+        }),
+        h('div', { className: 'wb-composer-row' },
+          h('select', {
+            className: 'wb-input wb-select',
+            value: composer.priority,
+            title: '优先级',
+            onChange: event => setComposer(current => ({ ...current, priority: event.target.value })),
+          }, h('option', { value: 'high' }, '高优先'), h('option', { value: 'normal' }, '普通'), h('option', { value: 'low' }, '低优先')),
+          h('input', {
+            className: 'wb-input wb-date',
+            type: 'date',
+            value: composer.due,
+            title: '截止日期',
+            onChange: event => setComposer(current => ({ ...current, due: event.target.value })),
+          }),
+          h('select', {
+            className: 'wb-input wb-select wb-select-wide',
+            value: composer.projectId,
+            title: '所属项目',
+            onChange: event => setComposer(current => ({ ...current, projectId: event.target.value })),
+          },
+          h('option', { value: '' }, '不关联项目'),
+          projects.map(project => h('option', { key: project.id, value: project.id }, project.name))),
+          h('button', {
+            className: 'wb-btn wb-btn-primary',
+            onClick: addTodo,
+            disabled: busy || !composer.title.trim(),
+          }, h(Icon, { name: 'plus', size: 14 }), '添加')))
+
+      const todoRow = todo => {
+        const overdue = !todo.done && todo.due && todo.due < todayKey()
+        const project = todo.projectId ? projectMap.get(todo.projectId) : null
+        const armedRow = armed === 'todo:' + todo.id
+
+        if (editor && editor.id === todo.id) {
+          return h('div', { key: todo.id, className: 'wb-todo wb-todo-editing' },
+            h(TodoEditor, {
+              draft: editor.draft,
+              projects,
+              onChange: draft => setEditor({ id: todo.id, draft }),
+              onSave: saveEdit,
+              onCancel: () => setEditor(null),
+            }))
+        }
+
+        return h('div', {
+          key: todo.id,
+          className: 'wb-todo' + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
+        },
+        h('button', {
+          className: 'wb-check' + (todo.done ? ' on' : ''),
+          title: todo.done ? '标为未完成' : '标为已完成',
+          'aria-label': todo.done ? '标为未完成' : '标为已完成',
+          onClick: () => toggleTodo(todo),
+        }, todo.done ? h(Icon, { name: 'check', size: 12 }) : null),
+        h('div', { className: 'wb-todo-main' },
+          h('div', {
+            className: 'wb-todo-title',
+            title: '点击编辑',
+            onClick: () => startEdit(todo),
+          }, todo.title),
+          todo.note ? h('p', { className: 'wb-todo-note' }, todo.note) : null,
+          h('div', { className: 'wb-meta' },
+            h('span', { className: 'wb-chip wb-priority ' + (todo.priority || 'normal') }, '优先级 ' + (PRIORITY_LABEL[todo.priority] || '中')),
+            todo.due ? h('span', { className: 'wb-chip' + (overdue ? ' danger' : '') },
+              h(Icon, { name: 'calendar', size: 11 }), dueLabel(todo.due)) : null,
+            project
+              ? h('span', { className: 'wb-chip wb-chip-link' },
+                h(Icon, { name: 'folder', size: 11 }), project.name)
+              : null)),
+        h('div', { className: 'wb-row-actions' },
+          h('button', { className: 'wb-icon-btn', title: '编辑', onClick: () => startEdit(todo) },
+            h(Icon, { name: 'edit', size: 14 })),
+          h('button', {
+            className: 'wb-icon-btn' + (armedRow ? ' danger' : ''),
+            title: armedRow ? '再点一次确认删除' : '删除',
+            onClick: () => requestDelete('todo', todo.id),
+          }, h(Icon, { name: armedRow ? 'alert' : 'trash', size: 14 }))))
+      }
+
+      const todoList = visibleTodos.length === 0
+        ? h(Empty, {
+          icon: 'inbox',
+          title: filter === 'done' ? '还没有完成的待办' : (needle ? '没有匹配的待办' : '待办清单是空的'),
+          hint: filter === 'open' && !needle ? '在上面输入一条待办，回车即可保存。' : '换个筛选条件或搜索词试试。',
+        })
+        : h('div', { className: 'wb-list' }, visibleTodos.map(todoRow))
+
+      const projectList = visibleProjects.length === 0
+        ? h(Empty, {
+          icon: 'folder',
+          title: projects.length === 0 ? '还没有项目' : '没有匹配的项目',
+          hint: projects.length === 0 ? '新建一个项目，并把它关联到 DSH 工作区。' : '换个状态或搜索词试试。',
+        })
+        : h('div', { className: 'wb-projects' }, visibleProjects.map(project => h(ProjectCard, {
+          key: project.id,
+          project,
+          todos,
+          armed: armed === 'project:' + project.id,
+          onEdit: openEditProject,
+          onDelete: item => requestDelete('project', item.id),
+          onAddTodo: addTodoForProject,
+        })))
+
+      const tabButton = (id, label, count) => h('button', {
+        className: 'wb-tab' + (tab === id ? ' on' : ''),
+        onClick: () => setTab(id),
+      }, label, h('span', { className: 'wb-tab-count' }, count))
+
+      const footer = h('div', { className: 'wb-footer' },
+        h(Icon, { name: 'note', size: 12 }),
+        h('span', null, '数据保存在 ' + (state?.dataPath || '本机') + '，只在本机读写。'))
+
+      return h('div', { className: 'wb-root' },
+        h('header', { className: 'wb-head' },
+          h('div', { className: 'wb-head-main' },
+            h('h1', null, '工作台'),
+            h('p', { className: 'wb-sub' }, subtitle)),
+          h('div', { className: 'wb-head-actions' },
+            h('button', { className: 'wb-btn wb-btn-primary', onClick: openCreateProject },
+              h(Icon, { name: 'plus', size: 14 }), '新建项目'))),
+
+        statsStrip,
+        error ? h('div', { className: 'wb-banner' }, h(Icon, { name: 'alert', size: 14 }), h('span', null, error),
+          h('button', { className: 'wb-icon-btn', onClick: () => setError(''), title: '关闭' }, h(Icon, { name: 'close', size: 13 }))) : null,
+
+        h('div', { className: 'wb-tabs' },
+          tabButton('todos', '待办', openCount),
+          tabButton('projects', '项目', projectCount),
+          h('div', { className: 'wb-tools' },
+            h('div', { className: 'wb-search' },
+              h(Icon, { name: 'search', size: 13 }),
+              h('input', {
+                className: 'wb-search-input',
+                value: query,
+                placeholder: tab === 'todos' ? '搜索待办' : '搜索项目或工作区路径',
+                onChange: event => setQuery(event.target.value),
+              }),
+              query ? h('button', { className: 'wb-icon-btn', onClick: () => setQuery(''), title: '清除' },
+                h(Icon, { name: 'close', size: 12 })) : null),
+            tab === 'todos'
+              ? h('div', { className: 'wb-seg' },
+                FILTERS.map(item => h('button', {
+                  key: item.id,
+                  className: 'wb-seg-item' + (filter === item.id ? ' on' : ''),
+                  onClick: () => setFilter(item.id),
+                }, item.label)))
+              : h('div', { className: 'wb-seg' },
+                [['all', '全部'], ['active', '进行中'], ['paused', '暂停'], ['done', '已完成']].map(item => h('button', {
+                  key: item[0],
+                  className: 'wb-seg-item' + (projectStatus === item[0] ? ' on' : ''),
+                  onClick: () => setProjectStatus(item[0]),
+                }, item[1]))))),
+
+        h('div', { className: 'wb-body' },
+          !state
+            ? h(Empty, { icon: 'clock', title: busy ? '正在读取工作台…' : '还没有读取到数据', hint: error || '' })
+            : (tab === 'todos'
+              ? h('div', { className: 'wb-pane' },
+                composerBar,
+                h('div', { className: 'wb-list-head' },
+                  h('span', null, visibleTodos.length + ' 条'),
+                  h('span', { className: 'wb-stat-spacer' }),
+                  h('span', { className: 'wb-hint' }, '点击标题可直接编辑')),
+                todoList)
+              : h('div', { className: 'wb-pane' },
+                h('div', { className: 'wb-list-head' },
+                  h('span', null, visibleProjects.length + ' 个项目'),
+                  h('span', { className: 'wb-stat-spacer' }),
+                  h('span', { className: 'wb-hint' }, '项目可关联 DSH 工作区')),
+                projectList)),
+          footer),
+
+        dialog ? h(ProjectDialog, {
+          dialog,
+          workspaces,
+          todos,
+          onChange: draft => setDialog({ ...dialog, draft }),
+          onSave: saveProject,
+          onClose: () => setDialog(null),
+        }) : null,
+
+        toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
+    }
+
+    const css = `
+      .wb-root, .wb-root * { box-sizing: border-box; }
+      .wb-root {
+        --wb-ink: var(--dsw-alias-label-primary, #1f2329);
+        --wb-faint: var(--dsw-alias-label-secondary, #646a73);
+        --wb-surface: var(--dsw-alias-bg-base, #fff);
+        --wb-raised: var(--dsw-alias-bg-layer-1, #fff);
+        --wb-sunken: var(--dsw-alias-bg-layer-2, #f6f7f9);
+        --wb-line: var(--dsw-alias-border-l1, rgba(31,35,41,.12));
+        --wb-line-strong: var(--dsw-alias-border-l2, rgba(31,35,41,.2));
+        --wb-accent: var(--dsw-alias-brand-primary, #2563eb);
+        --wb-accent-soft: color-mix(in srgb, var(--wb-accent) 12%, transparent);
+        --wb-ok: var(--dsw-alias-state-success-primary, #15803d);
+        --wb-warn: var(--dsw-alias-state-warn-primary, #b45309);
+        --wb-danger: var(--dsw-alias-state-error-primary, #b91c1c);
+        --wb-radius: 10px;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        min-height: 0;
+        background: var(--wb-surface);
+        color: var(--wb-ink);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .wb-root button { font: inherit; color: inherit; }
+      .wb-side-icon { display: inline-flex; align-items: center; justify-content: center; }
+
+      .wb-head { display: flex; align-items: flex-start; gap: 16px; padding: 18px 22px 14px; }
+      .wb-head-main { min-width: 0; }
+      .wb-head h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: .2px; }
+      .wb-sub { margin: 4px 0 0; color: var(--wb-faint); font-size: 12px; }
+      .wb-head-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+      .wb-stats { display: flex; align-items: center; gap: 6px; padding: 0 16px 10px; flex-wrap: wrap; }
+      .wb-stat {
+        display: inline-flex; align-items: baseline; gap: 6px;
+        border: 1px solid var(--wb-line); background: var(--wb-sunken);
+        border-radius: 999px; padding: 4px 12px; cursor: pointer;
+        color: var(--wb-faint); transition: border-color .15s ease, background .15s ease;
+      }
+      .wb-stat:hover { border-color: var(--wb-line-strong); background: var(--wb-raised); }
+      .wb-stat b { font-size: 14px; color: var(--wb-ink); font-variant-numeric: tabular-nums; }
+      .wb-stat span { font-size: 12px; }
+      .wb-stat.warn b { color: var(--wb-warn); }
+      .wb-stat.danger b { color: var(--wb-danger); }
+      .wb-stat.refresh { margin-left: auto; cursor: pointer; }
+      .wb-stat-spacer { flex: 1 1 auto; }
+
+      .wb-tabs { display: flex; align-items: center; gap: 4px; padding: 0 22px; border-bottom: 1px solid var(--wb-line); flex-wrap: wrap; }
+      .wb-tab {
+        position: relative; border: 0; background: transparent; cursor: pointer;
+        padding: 9px 12px 10px; font-size: 13px; font-weight: 550; color: var(--wb-faint);
+        display: inline-flex; align-items: center; gap: 6px;
+      }
+      .wb-tab::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: transparent; }
+      .wb-tab.on { color: var(--wb-ink); }
+      .wb-tab.on::after { background: var(--wb-accent); }
+      .wb-tab-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--wb-sunken); color: var(--wb-faint); }
+      .wb-tab.on .wb-tab-count { background: var(--wb-accent-soft); color: var(--wb-accent); }
+      .wb-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+
+      .wb-search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-raised); color: var(--wb-faint); }
+      .wb-search:focus-within { border-color: var(--wb-accent); }
+      .wb-search-input { width: 168px; border: 0; outline: none; background: transparent; color: var(--wb-ink); font: inherit; font-size: 12px; }
+
+      .wb-seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--wb-sunken); border-radius: 8px; }
+      .wb-seg-item { border: 0; background: transparent; border-radius: 6px; padding: 4px 10px; font-size: 12px; color: var(--wb-faint); cursor: pointer; }
+      .wb-seg-item.on { background: var(--wb-raised); color: var(--wb-ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 550; }
+
+      .wb-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 22px 28px; }
+      .wb-pane { display: flex; flex-direction: column; gap: 12px; max-width: 1180px; }
+
+      .wb-btn {
+        display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+        border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-raised);
+        cursor: pointer; font-size: 12.5px; white-space: nowrap;
+      }
+      .wb-btn:hover { border-color: var(--wb-line-strong); }
+      .wb-btn:disabled { opacity: .5; cursor: not-allowed; }
+      .wb-btn-primary { background: var(--wb-accent); border-color: var(--wb-accent); color: #fff; }
+      .wb-btn-primary:hover { filter: brightness(1.05); border-color: var(--wb-accent); }
+      .wb-btn-ghost { background: transparent; }
+      .wb-icon-btn {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent;
+        color: var(--wb-faint); cursor: pointer;
+      }
+      .wb-icon-btn:hover { background: var(--wb-sunken); color: var(--wb-ink); }
+      .wb-icon-btn.danger { color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 12%, transparent); }
+      .wb-row-actions { display: flex; align-items: center; gap: 2px; }
+
+      .wb-input {
+        font: inherit; font-size: 12.5px; color: var(--wb-ink);
+        background: var(--wb-raised); border: 1px solid var(--wb-line);
+        border-radius: 8px; padding: 7px 10px; outline: none; min-width: 0;
+      }
+      .wb-input:focus { border-color: var(--wb-accent); box-shadow: 0 0 0 3px var(--wb-accent-soft); }
+      .wb-input::placeholder { color: var(--wb-faint); }
+      .wb-input-title { font-size: 13.5px; }
+      .wb-textarea { resize: vertical; line-height: 1.55; }
+      .wb-select { padding-right: 6px; }
+      .wb-select-wide { max-width: 220px; }
+      .wb-date { width: 140px; }
+
+      .wb-composer { border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .wb-composer-title { border: 0; background: transparent; padding: 4px 6px; font-size: 14px; }
+      .wb-composer-title:focus { box-shadow: none; }
+      .wb-composer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wb-composer-row .wb-btn { margin-left: auto; }
+
+      .wb-list-head { display: flex; align-items: center; gap: 10px; color: var(--wb-faint); font-size: 12px; }
+      .wb-list { display: flex; flex-direction: column; gap: 8px; }
+
+      .wb-todo {
+        display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px;
+        align-items: start; padding: 10px 10px 10px 12px;
+        border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-raised);
+      }
+      .wb-todo:hover { border-color: var(--wb-line-strong); }
+      .wb-todo.overdue { border-left: 3px solid var(--wb-danger); padding-left: 10px; }
+      .wb-todo-editing { display: block; padding: 0; border-style: dashed; }
+      .wb-check {
+        margin-top: 2px; width: 18px; height: 18px; border-radius: 6px;
+        border: 1.5px solid var(--wb-line-strong); background: transparent;
+        display: inline-flex; align-items: center; justify-content: center;
+        color: transparent; cursor: pointer; padding: 0;
+      }
+      .wb-check:hover { border-color: var(--wb-accent); }
+      .wb-check.on { background: var(--wb-accent); border-color: var(--wb-accent); color: #fff; }
+      .wb-todo-main { min-width: 0; }
+      .wb-todo-title { font-size: 13.5px; line-height: 1.5; word-break: break-word; cursor: text; }
+      .wb-todo.done .wb-todo-title { color: var(--wb-faint); text-decoration: line-through; }
+      .wb-todo-note { margin: 3px 0 0; font-size: 12px; color: var(--wb-faint); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .wb-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+      .wb-chip {
+        display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+        font-size: 11px; line-height: 1.7; padding: 0 7px; border-radius: 999px;
+        border: 1px solid var(--wb-line); background: var(--wb-sunken); color: var(--wb-faint);
+      }
+      .wb-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-chip.danger, .wb-chip-ws.danger { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
+      .wb-chip.warn, .wb-chip-ws.warn { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
+      .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }
+      .wb-chip-link { color: var(--wb-accent); border-color: var(--wb-accent-soft); background: var(--wb-accent-soft); }
+      .wb-priority.high { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
+      .wb-priority.normal { color: var(--wb-faint); }
+      .wb-priority.low { color: var(--wb-faint); opacity: .85; }
+      .wb-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
+      .wb-chip-x { border: 0; background: transparent; padding: 0; display: inline-flex; cursor: pointer; color: inherit; opacity: .7; }
+      .wb-chip-x:hover { opacity: 1; }
+
+      .wb-editor { padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--wb-surface); border-radius: 10px; }
+      .wb-editor-row { display: flex; gap: 10px; flex-wrap: wrap; }
+      .wb-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--wb-faint); }
+      .wb-field > span { padding-left: 2px; }
+      .wb-field-grow { flex: 1 1 180px; }
+      .wb-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+      .wb-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+      .wb-project {
+        display: flex; flex-direction: column; gap: 10px;
+        border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 14px;
+      }
+      .wb-project:hover { border-color: var(--wb-line-strong); }
+      .wb-project-head { display: flex; align-items: flex-start; gap: 8px; }
+      .wb-project-title { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wb-project-title h3 { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+      .wb-pill { font-size: 10.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--wb-line); color: var(--wb-faint); background: var(--wb-sunken); }
+      .wb-pill.active { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 9%, transparent); }
+      .wb-pill.paused { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 32%, transparent); background: color-mix(in srgb, var(--wb-warn) 9%, transparent); }
+      .wb-pill.done { color: var(--wb-faint); }
+      .wb-project-head .wb-row-actions { margin-left: auto; }
+      .wb-project-desc { margin: 0; font-size: 12.5px; color: var(--wb-faint); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+      .wb-project-ws { display: flex; flex-wrap: wrap; gap: 5px; }
+      .wb-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--wb-faint); }
+      .wb-hint-block { display: block; padding: 8px 0; }
+      .wb-progress-row { display: flex; align-items: center; gap: 8px; }
+      .wb-progress { flex: 1 1 auto; height: 5px; border-radius: 999px; background: var(--wb-sunken); overflow: hidden; }
+      .wb-progress-fill { height: 100%; border-radius: 999px; background: var(--wb-accent); transition: width .2s ease; }
+      .wb-progress-text { font-size: 11px; color: var(--wb-faint); white-space: nowrap; }
+      .wb-project-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+      .wb-project-foot .wb-row-actions { margin-left: auto; }
+
+      .wb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 54px 20px; text-align: center; }
+      .wb-empty-icon { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--wb-sunken); color: var(--wb-faint); }
+      .wb-empty-title { margin: 4px 0 0; font-size: 13.5px; font-weight: 550; }
+      .wb-empty-hint { margin: 0; font-size: 12px; color: var(--wb-faint); max-width: 420px; }
+
+      .wb-banner {
+        display: flex; align-items: center; gap: 8px; margin: 0 22px 8px;
+        padding: 8px 10px; border-radius: 8px; font-size: 12px;
+        color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 8%, transparent);
+        border: 1px solid color-mix(in srgb, var(--wb-danger) 26%, transparent);
+      }
+      .wb-banner .wb-icon-btn { margin-left: auto; }
+
+      .wb-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(15,18,22,.4); display: flex; align-items: center; justify-content: center; padding: 24px; }
+      .wb-dialog { width: min(640px, 100%); max-height: min(86vh, 820px); display: flex; flex-direction: column; background: var(--wb-surface); color: var(--wb-ink); border: 1px solid var(--wb-line); border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,.26); }
+      .wb-dialog-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 10px; }
+      .wb-dialog-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+      .wb-dialog-head .wb-icon-btn { margin-left: auto; }
+      .wb-dialog-body { padding: 4px 18px 16px; overflow: auto; display: flex; flex-direction: column; gap: 11px; }
+      .wb-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--wb-line); }
+
+      .wb-section { border-top: 1px solid var(--wb-line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+      .wb-section-head { display: flex; align-items: baseline; gap: 8px; }
+      .wb-section-head h3 { margin: 0; font-size: 12.5px; font-weight: 600; }
+      .wb-section-head .wb-hint { margin-left: auto; }
+      .wb-section-hint { margin: 0; font-size: 11.5px; color: var(--wb-faint); line-height: 1.6; }
+      .wb-ws-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+      .wb-ws-item {
+        display: flex; align-items: center; gap: 9px; text-align: left; width: 100%;
+        padding: 7px 9px; border: 1px solid var(--wb-line); border-radius: 8px;
+        background: var(--wb-raised); cursor: pointer;
+      }
+      .wb-ws-item:hover { border-color: var(--wb-line-strong); }
+      .wb-ws-item.on { border-color: var(--wb-accent); background: var(--wb-accent-soft); }
+      .wb-ws-box {
+        width: 16px; height: 16px; flex: none; border-radius: 5px; border: 1.5px solid var(--wb-line-strong);
+        display: inline-flex; align-items: center; justify-content: center; color: transparent;
+      }
+      .wb-ws-item.on .wb-ws-box { background: var(--wb-accent); border-color: var(--wb-accent); color: #fff; }
+      .wb-ws-text { min-width: 0; display: flex; flex-direction: column; }
+      .wb-ws-name { font-size: 12.5px; }
+      .wb-ws-path { font-size: 11px; color: var(--wb-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-manual { display: flex; gap: 8px; }
+      .wb-manual .wb-input { flex: 1 1 auto; }
+      .wb-error-text { margin: 0; font-size: 11.5px; color: var(--wb-danger); }
+      .wb-selected { display: flex; flex-wrap: wrap; gap: 5px; }
+      .wb-mini-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+      .wb-mini-list li { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 4px 6px; border-radius: 6px; background: var(--wb-sunken); }
+      .wb-mini-list li.done { color: var(--wb-faint); text-decoration: line-through; }
+      .wb-mini-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--wb-accent); flex: none; }
+      .wb-mini-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-mini-meta { margin-left: auto; font-size: 11px; color: var(--wb-faint); }
+      .wb-mini-more { color: var(--wb-faint); background: transparent !important; padding-left: 0 !important; }
+
+      .wb-footer { display: flex; align-items: center; gap: 5px; margin-top: 18px; padding-top: 10px; border-top: 1px dashed var(--wb-line); font-size: 11px; color: var(--wb-faint); }
+
+      .wb-toast {
+        position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+        padding: 7px 14px; border-radius: 999px; font-size: 12px;
+        background: var(--wb-ink); color: var(--wb-surface); box-shadow: 0 8px 24px rgba(0,0,0,.24);
+        z-index: 70; max-width: 80vw;
+      }
+      .wb-toast.warn { background: var(--wb-warn); color: #fff; }
+      .wb-toast.error { background: var(--wb-danger); color: #fff; }
+
+      @media (max-width: 760px) {
+        .wb-head { padding: 14px 14px 10px; }
+        .wb-tabs { padding: 0 14px; }
+        .wb-body { padding: 12px 14px 24px; }
+        .wb-stats { padding: 0 10px 8px; }
+        .wb-banner { margin: 0 14px 8px; }
+        .wb-tools { width: 100%; margin-left: 0; padding-bottom: 8px; }
+        .wb-search { flex: 1 1 auto; }
+        .wb-search-input { width: 100%; }
+        .wb-projects { grid-template-columns: minmax(0, 1fr); }
+        .wb-select-wide { max-width: none; }
+        .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
+      }
+    `
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const style = document.createElement('style')
+        style.textContent = css
+        document.head.appendChild(style)
+        ctx.effect(() => () => style.remove())
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: 'workbench',
+          order: 41,
+          label: () => '工作台',
+        }, props => h(SidebarIcon, props)))
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: 'workbench',
+        }, () => h(Panel)))
+      },
+    }
+  },
+})
