@@ -22,6 +22,17 @@ window.__ModuleLoader__.load({
       search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4',
       dot: 'M12 12h.01',
       inbox: 'M4 13h4l2 3h4l2-3h4M4 13 6 5h12l2 8v6H4z',
+      database: 'M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
+      server: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.01M7 17h.01',
+      link: 'M9.5 14.5 14.5 9.5M8 11 6 13a3.6 3.6 0 0 0 5.1 5.1l2-2M16 13l2-2a3.6 3.6 0 0 0-5.1-5.1l-2 2',
+      user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0',
+      key: 'M15 7a4 4 0 1 0-3.8 5.2L4 19.4V21h3v-2h2v-2h2l1.8-1.8',
+      mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+      tag: 'M3 12V4h8l9 9-8 8-9-9zM7 8h.01',
+      coin: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 8l3.5 4 3.5-4M12 12v5M9.5 13h5M9.5 15.5h5',
+      eye: 'M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+      eyeOff: 'M4 4l16 16M9.9 5.3A9.6 9.6 0 0 1 12 5c6 0 9.5 6 9.5 6a15 15 0 0 1-2.7 3.4M6.3 7.6A15.7 15.7 0 0 0 2.5 11S6 17 12 17c1.2 0 2.3-.2 3.3-.6',
+      copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
@@ -31,6 +42,51 @@ window.__ModuleLoader__.load({
       { id: 'all', label: '全部' },
       { id: 'done', label: '已完成' },
     ]
+
+    // One shape covers databases, servers, endpoints and login accounts; only
+    // the wording changes, so the shared form stays short.
+    const RESOURCE_KINDS = ['db', 'server', 'url', 'account']
+    const RESOURCE_META = {
+      db: {
+        label: '数据库',
+        icon: 'database',
+        name: '例如：商城生产库',
+        address: '例如：10.0.0.12:5432 / sh_emall',
+        account: '例如：mall_reader',
+      },
+      server: {
+        label: '服务器',
+        icon: 'server',
+        name: '例如：应用服务器 A',
+        address: '例如：10.0.0.21 或 10.0.0.21:22',
+        account: '例如：root / deploy',
+      },
+      url: {
+        label: '系统地址',
+        icon: 'link',
+        name: '例如：测试环境商城',
+        address: '例如：http://61.53.229.118:8080/rest',
+        account: '登录账号（可选）',
+      },
+      account: {
+        label: '相关账号',
+        icon: 'user',
+        name: '例如：浪潮接口账号',
+        address: '平台或用途地址（可选）',
+        account: '账号',
+      },
+    }
+
+    function formatAmount(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number) || number <= 0) return ''
+      return '¥' + number.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+    }
+
+    function kickoffLabel(value) {
+      if (!value) return ''
+      return String(value).replace(/-/g, '/') + ' 立项'
+    }
 
     function Icon({ name, size = 16, className = '' }) {
       return h('svg', {
@@ -206,9 +262,23 @@ window.__ModuleLoader__.load({
           h('button', { className: 'wb-btn wb-btn-primary', onClick: onSave, disabled: !draft.title.trim() }, Icon({ name: 'check', size: 14 }), '保存')))
     }
 
-    function ProjectCard({ project, todos, armed, onEdit, onDelete, onAddTodo }) {
+    function ProjectCard({ project, armed, onEdit, onDelete, onAddTodo }) {
       const counts = project.counts || { total: 0, open: 0, done: 0 }
       const percent = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0
+      const resources = project.resources || []
+
+      const facts = [
+        project.manager ? { key: 'manager', icon: 'user', text: '经理 ' + project.manager } : null,
+        project.code ? { key: 'code', icon: 'tag', text: project.code } : null,
+        project.amount ? { key: 'amount', icon: 'coin', text: formatAmount(project.amount) } : null,
+        project.kickoff ? { key: 'kickoff', icon: 'calendar', text: kickoffLabel(project.kickoff) } : null,
+        project.kickoffMail ? { key: 'mail', icon: 'mail', text: project.kickoffMail } : null,
+      ].filter(Boolean)
+
+      const kindCounts = RESOURCE_KINDS
+        .map(kind => ({ kind, count: resources.filter(item => item.kind === kind).length }))
+        .filter(item => item.count > 0)
+
       return h('article', { className: 'wb-project' },
         h('div', { className: 'wb-project-head' },
           h('div', { className: 'wb-project-title' },
@@ -222,6 +292,24 @@ window.__ModuleLoader__.load({
               onClick: () => onDelete(project),
             }, Icon({ name: armed ? 'alert' : 'trash', size: 14 })))),
         project.description ? h('p', { className: 'wb-project-desc' }, project.description) : null,
+        facts.length > 0
+          ? h('div', { className: 'wb-facts' }, facts.map(fact => h('span', {
+            key: fact.key,
+            className: 'wb-fact',
+            title: fact.text,
+          }, h(Icon, { name: fact.icon, size: 11 }), h('span', { className: 'wb-fact-text' }, fact.text))))
+          : null,
+        kindCounts.length > 0
+          ? h('button', {
+            className: 'wb-res-summary',
+            title: '查看和维护' + kindCounts.map(item => RESOURCE_META[item.kind].label + ' ' + item.count).join('、'),
+            onClick: () => onEdit(project, 'resources'),
+          }, kindCounts.map(item => h('span', { key: item.kind, className: 'wb-chip wb-chip-res' },
+            h(Icon, { name: RESOURCE_META[item.kind].icon, size: 11 }),
+            RESOURCE_META[item.kind].label,
+            h('b', null, item.count))),
+          h('span', { className: 'wb-chip wb-chip-res muted' }, '共 ' + resources.length + ' 项'))
+          : null,
         h('div', { className: 'wb-project-ws' },
           project.workspaces.length === 0
             ? h('span', { className: 'wb-hint' }, Icon({ name: 'layers', size: 12 }), '未关联 DSH 工作区')
@@ -247,19 +335,112 @@ window.__ModuleLoader__.load({
             h('button', { className: 'wb-btn wb-btn-ghost', onClick: () => onAddTodo(project) }, Icon({ name: 'plus', size: 13 }), '添加待办'))))
     }
 
-    function ProjectDialog({ dialog, workspaces, todos, onChange, onSave, onClose }) {
+    function ResourceRow({ resource, revealed, onToggleReveal, onCopy, onEdit, onRemove }) {
+      const meta = RESOURCE_META[resource.kind] || RESOURCE_META.db
+      return h('div', { className: 'wb-res' },
+        h('span', { className: 'wb-res-icon' }, h(Icon, { name: meta.icon, size: 14 })),
+        h('div', { className: 'wb-res-body' },
+          h('div', { className: 'wb-res-name' }, resource.name || resource.address || '未命名'),
+          h('div', { className: 'wb-res-meta' },
+            resource.address ? h('span', { className: 'wb-res-addr', title: resource.address }, resource.address) : null,
+            resource.account ? h('span', { className: 'wb-res-account' },
+              h(Icon, { name: 'user', size: 10 }), resource.account) : null,
+            resource.secret
+              ? h('span', { className: 'wb-res-secret' },
+                h('span', { className: revealed ? '' : 'masked' }, revealed ? resource.secret : '••••••'),
+                h('button', {
+                  className: 'wb-icon-btn tiny',
+                  title: revealed ? '隐藏密码' : '显示密码',
+                  onClick: onToggleReveal,
+                }, h(Icon, { name: revealed ? 'eyeOff' : 'eye', size: 12 })),
+                h('button', { className: 'wb-icon-btn tiny', title: '复制密码', onClick: () => onCopy(resource.secret) },
+                  h(Icon, { name: 'copy', size: 12 })))
+              : null),
+          resource.note ? h('p', { className: 'wb-res-note' }, resource.note) : null),
+        h('div', { className: 'wb-row-actions' },
+          h('button', { className: 'wb-icon-btn', title: '编辑这条', onClick: onEdit }, h(Icon, { name: 'edit', size: 13 })),
+          h('button', { className: 'wb-icon-btn', title: '从清单移除（保存项目后生效）', onClick: onRemove },
+            h(Icon, { name: 'trash', size: 13 }))))
+    }
+
+    function ResourceForm({ form, onChange, onCommit, onCancel }) {
+      const meta = RESOURCE_META[form.kind] || RESOURCE_META.db
+      const set = patch => onChange({ ...form, ...patch })
+      const ready = Boolean((form.name || '').trim() || (form.address || '').trim() || (form.account || '').trim())
+      return h('div', { className: 'wb-res-form' },
+        h('div', { className: 'wb-seg wb-seg-block' },
+          RESOURCE_KINDS.map(kind => h('button', {
+            key: kind,
+            className: 'wb-seg-item' + (form.kind === kind ? ' on' : ''),
+            onClick: () => set({ kind }),
+          }, h(Icon, { name: RESOURCE_META[kind].icon, size: 12 }), RESOURCE_META[kind].label))),
+        h('div', { className: 'wb-form-row' },
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '名称 / 用途'),
+            h('input', {
+              className: 'wb-input',
+              value: form.name,
+              placeholder: meta.name,
+              onChange: event => set({ name: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '地址'),
+            h('input', {
+              className: 'wb-input',
+              value: form.address,
+              placeholder: meta.address,
+              onChange: event => set({ address: event.target.value }),
+            }))),
+        h('div', { className: 'wb-form-row' },
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '账号'),
+            h('input', {
+              className: 'wb-input',
+              value: form.account,
+              placeholder: meta.account,
+              onChange: event => set({ account: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '密码 / 密钥'),
+            h('input', {
+              className: 'wb-input',
+              value: form.secret,
+              placeholder: '以明文存进本机数据文件',
+              onChange: event => set({ secret: event.target.value }),
+            }))),
+        h('label', { className: 'wb-field' },
+          h('span', null, '备注'),
+          h('input', {
+            className: 'wb-input',
+            value: form.note,
+            placeholder: '例如：只读账号 / 走 VPN 才能连 / 每周日备份',
+            onChange: event => set({ note: event.target.value }),
+          })),
+        h('div', { className: 'wb-form-actions' },
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onCancel }, '取消'),
+          h('button', { className: 'wb-btn wb-btn-primary', onClick: onCommit, disabled: !ready },
+            Icon({ name: 'check', size: 13 }), '存入清单')))
+    }
+
+    function ProjectDialog({ dialog, workspaces, todos, onChange, onSave, onClose, onNotify }) {
       const draft = dialog.draft
+      const [pane, setPane] = useState(dialog.pane || 'info')
       const [manual, setManual] = useState('')
       const [manualError, setManualError] = useState('')
+      const [resourceForm, setResourceForm] = useState(null)
+      const [reveal, setReveal] = useState('')
       const selected = draft.workspaces || []
+      const resources = draft.resources || []
 
       useEffect(() => {
         const onKey = event => {
-          if (event.key === 'Escape') onClose()
+          if (event.key !== 'Escape') return
+          if (resourceForm) setResourceForm(null)
+          else onClose()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [onClose])
+      }, [onClose, resourceForm])
 
       const set = patch => onChange({ ...draft, ...patch })
       const isSelected = path => selected.some(item => pathKey(item.path) === pathKey(path))
@@ -289,105 +470,222 @@ window.__ModuleLoader__.load({
 
       const linkedTodos = todos.filter(todo => draft.id && todo.projectId === draft.id)
 
+      const commitResource = () => {
+        if (!resourceForm) return
+        const entry = { ...resourceForm }
+        if (!entry.name.trim() && !entry.address.trim() && !entry.account.trim()) return
+        if (!entry.id) entry.id = 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+        const exists = resources.some(item => item.id === entry.id)
+        set({
+          resources: exists
+            ? resources.map(item => (item.id === entry.id ? entry : item))
+            : [...resources, entry],
+        })
+        setResourceForm(null)
+      }
+
+      const copySecret = async value => {
+        if (!value) return
+        try {
+          await navigator.clipboard.writeText(value)
+          onNotify('已复制到剪贴板')
+        } catch {
+          onNotify('复制失败，请手动选中复制', 'warn')
+        }
+      }
+
+      const panes = [
+        { id: 'info', label: '项目信息' },
+        { id: 'resources', label: '资源与账号', count: resources.length },
+        { id: 'workspaces', label: 'DSH 工作区', count: selected.length },
+      ]
+
+      const paneBar = h('div', { className: 'wb-seg wb-seg-block' },
+        panes.map(item => h('button', {
+          key: item.id,
+          className: 'wb-seg-item' + (pane === item.id ? ' on' : ''),
+          onClick: () => setPane(item.id),
+        }, item.label, item.count ? h('span', { className: 'wb-seg-count' }, item.count) : null)))
+
+      const infoPane = h('div', { className: 'wb-pane-box' },
+        h('label', { className: 'wb-field' },
+          h('span', null, '项目名称'),
+          h('input', {
+            className: 'wb-input wb-input-title',
+            value: draft.name,
+            autoFocus: true,
+            placeholder: '例如：神火商城 · 退货流程改造',
+            onChange: event => set({ name: event.target.value }),
+          })),
+        h('label', { className: 'wb-field' },
+          h('span', null, '描述'),
+          h('textarea', {
+            className: 'wb-input wb-textarea',
+            value: draft.description,
+            rows: 3,
+            placeholder: '这个项目要做什么、卡在哪、下一步是什么',
+            onChange: event => set({ description: event.target.value }),
+          })),
+        h('label', { className: 'wb-field' },
+          h('span', null, '状态'),
+          h('div', { className: 'wb-seg' },
+            ['active', 'paused', 'done'].map(status => h('button', {
+              key: status,
+              className: 'wb-seg-item' + (draft.status === status ? ' on' : ''),
+              onClick: () => set({ status }),
+            }, STATUS_LABEL[status])))),
+        h('div', { className: 'wb-form-row' },
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '项目经理'),
+            h('input', {
+              className: 'wb-input',
+              value: draft.manager || '',
+              placeholder: '例如：张伟',
+              onChange: event => set({ manager: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '项目编码'),
+            h('input', {
+              className: 'wb-input',
+              value: draft.code || '',
+              placeholder: '例如：SH-2026-012',
+              onChange: event => set({ code: event.target.value }),
+            }))),
+        h('div', { className: 'wb-form-row' },
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '项目金额（元）'),
+            h('input', {
+              className: 'wb-input',
+              type: 'number',
+              min: '0',
+              step: '0.01',
+              value: draft.amount ?? '',
+              placeholder: '留空表示不填，例如 1280000',
+              onChange: event => set({ amount: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '立项时间'),
+            h('input', {
+              className: 'wb-input',
+              type: 'date',
+              value: draft.kickoff || '',
+              onChange: event => set({ kickoff: event.target.value }),
+            }))),
+        h('label', { className: 'wb-field' },
+          h('span', null, '立项邮件'),
+          h('input', {
+            className: 'wb-input',
+            value: draft.kickoffMail || '',
+            placeholder: '邮件主题、邮件链接或审批单号',
+            onChange: event => set({ kickoffMail: event.target.value }),
+          })),
+        h('p', { className: 'wb-section-hint' }, '只有项目名称是必填的，其余留空就不会显示在卡片上。'))
+
+      const resourcesPane = h('div', { className: 'wb-pane-box' },
+        h('p', { className: 'wb-section-hint' },
+          '数据库、服务器、系统地址和账号都记在这里。密码只写进本机数据文件，卡片和搜索都不会显示；清单改动要点「保存」才生效。'),
+        resourceForm
+          ? h(ResourceForm, {
+            form: resourceForm,
+            onChange: setResourceForm,
+            onCommit: commitResource,
+            onCancel: () => setResourceForm(null),
+          })
+          : h('button', {
+            className: 'wb-btn wb-btn-ghost wb-btn-block',
+            onClick: () => setResourceForm({
+              id: '', kind: 'db', name: '', address: '', account: '', secret: '', note: '',
+            }),
+          }, h(Icon, { name: 'plus', size: 13 }), '添加数据库 / 服务器 / 地址 / 账号'),
+        resources.length === 0
+          ? h('p', { className: 'wb-hint wb-hint-block' }, '还没有资源条目。测试库、跳板机、环境地址、接口账号都可以先记进来。')
+          : RESOURCE_KINDS.map(kind => {
+            const items = resources.filter(item => item.kind === kind)
+            if (items.length === 0) return null
+            return h('div', { key: kind, className: 'wb-res-group' },
+              h('div', { className: 'wb-res-group-head' },
+                h(Icon, { name: RESOURCE_META[kind].icon, size: 12 }),
+                h('span', null, RESOURCE_META[kind].label),
+                h('span', { className: 'wb-hint' }, items.length + ' 项')),
+              items.map(item => h(ResourceRow, {
+                key: item.id,
+                resource: item,
+                revealed: reveal === item.id,
+                onToggleReveal: () => setReveal(reveal === item.id ? '' : item.id),
+                onCopy: copySecret,
+                onEdit: () => setResourceForm({ ...item }),
+                onRemove: () => set({ resources: resources.filter(entry => entry.id !== item.id) }),
+              })))
+          }))
+
+      const workspacesPane = h('div', { className: 'wb-pane-box' },
+        h('p', { className: 'wb-section-hint' },
+          '勾选 DSH 里已登记的工作区，项目会记住它对应的代码目录；工作区被移出 DSH 或目录不存在时，项目卡片上会给出提示。'),
+        workspaces.length === 0
+          ? h('p', { className: 'wb-hint wb-hint-block' }, 'DSH 还没有登记任何工作区，可以先在 DSH 里打开一个目录。')
+          : h('div', { className: 'wb-ws-list' },
+            workspaces.map(workspace => h('button', {
+              key: workspace.path,
+              className: 'wb-ws-item' + (isSelected(workspace.path) ? ' on' : ''),
+              onClick: () => toggle(workspace),
+            },
+            h('span', { className: 'wb-ws-box' }, isSelected(workspace.path) ? Icon({ name: 'check', size: 11 }) : null),
+            h('span', { className: 'wb-ws-text' },
+              h('span', { className: 'wb-ws-name' }, workspace.title),
+              h('span', { className: 'wb-ws-path' }, workspace.path))))),
+        h('div', { className: 'wb-manual' },
+          h('input', {
+            className: 'wb-input',
+            value: manual,
+            placeholder: '手动添加工作区路径（绝对路径）',
+            onChange: event => {
+              setManual(event.target.value)
+              setManualError('')
+            },
+            onKeyDown: event => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                addManual()
+              }
+            },
+          }),
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: addManual, disabled: !manual.trim() }, Icon({ name: 'plus', size: 13 }), '添加')),
+        manualError ? h('p', { className: 'wb-error-text' }, manualError) : null,
+        selected.length > 0
+          ? h('div', { className: 'wb-selected' },
+            selected.map(workspace => h('span', { key: workspace.path, className: 'wb-chip wb-chip-ws', title: workspace.path },
+              Icon({ name: 'layers', size: 11 }),
+              h('span', { className: 'wb-chip-text' }, workspace.title),
+              h('button', {
+                className: 'wb-chip-x',
+                title: '取消关联',
+                onClick: () => set({ workspaces: selected.filter(item => pathKey(item.path) !== pathKey(workspace.path)) }),
+              }, Icon({ name: 'close', size: 10 })))))
+          : null,
+        dialog.mode === 'edit' && linkedTodos.length > 0
+          ? h('div', { className: 'wb-subsection' },
+            h('div', { className: 'wb-section-head' }, h('h3', null, '项目里的待办'), h('span', { className: 'wb-hint' }, linkedTodos.length + ' 条')),
+            h('ul', { className: 'wb-mini-list' },
+              linkedTodos.slice(0, 6).map(todo => h('li', { key: todo.id, className: todo.done ? 'done' : '' },
+                h('span', { className: 'wb-mini-dot' }),
+                h('span', { className: 'wb-mini-text' }, todo.title),
+                todo.due ? h('span', { className: 'wb-mini-meta' }, shortTime(todo.due + 'T00:00:00')) : null)),
+              linkedTodos.length > 6 ? h('li', { className: 'wb-mini-more' }, '还有 ' + (linkedTodos.length - 6) + ' 条') : null))
+          : null)
+
       return h('div', {
         className: 'wb-overlay',
         onMouseDown: event => {
           if (event.target === event.currentTarget) onClose()
         },
       },
-      h('div', { className: 'wb-dialog', role: 'dialog', 'aria-modal': true },
+      h('div', { className: 'wb-dialog wb-dialog-wide', role: 'dialog', 'aria-modal': true },
         h('div', { className: 'wb-dialog-head' },
           h('h2', null, dialog.mode === 'edit' ? '编辑项目' : '新建项目'),
           h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
         h('div', { className: 'wb-dialog-body' },
-          h('label', { className: 'wb-field' },
-            h('span', null, '项目名称'),
-            h('input', {
-              className: 'wb-input wb-input-title',
-              value: draft.name,
-              autoFocus: true,
-              placeholder: '例如：神火商城 · 退货流程改造',
-              onChange: event => set({ name: event.target.value }),
-            })),
-          h('label', { className: 'wb-field' },
-            h('span', null, '描述'),
-            h('textarea', {
-              className: 'wb-input wb-textarea',
-              value: draft.description,
-              rows: 3,
-              placeholder: '这个项目要做什么、卡在哪、下一步是什么',
-              onChange: event => set({ description: event.target.value }),
-            })),
-          h('label', { className: 'wb-field' },
-            h('span', null, '状态'),
-            h('div', { className: 'wb-seg' },
-              ['active', 'paused', 'done'].map(status => h('button', {
-                key: status,
-                className: 'wb-seg-item' + (draft.status === status ? ' on' : ''),
-                onClick: () => set({ status }),
-              }, STATUS_LABEL[status])))),
-
-          h('div', { className: 'wb-section' },
-            h('div', { className: 'wb-section-head' },
-              h('h3', null, '关联 DSH 工作区'),
-              h('span', { className: 'wb-hint' }, selected.length + ' 个已选')),
-            h('p', { className: 'wb-section-hint' },
-              '勾选 DSH 里已登记的工作区，项目会记住它对应的代码目录；工作区被移出 DSH 或目录不存在时，项目卡片上会给出提示。'),
-            workspaces.length === 0
-              ? h('p', { className: 'wb-hint wb-hint-block' }, 'DSH 还没有登记任何工作区，可以先在 DSH 里打开一个目录。')
-              : h('div', { className: 'wb-ws-list' },
-                workspaces.map(workspace => h('button', {
-                  key: workspace.path,
-                  className: 'wb-ws-item' + (isSelected(workspace.path) ? ' on' : ''),
-                  onClick: () => toggle(workspace),
-                },
-                h('span', { className: 'wb-ws-box' }, isSelected(workspace.path) ? Icon({ name: 'check', size: 11 }) : null),
-                h('span', { className: 'wb-ws-text' },
-                  h('span', { className: 'wb-ws-name' }, workspace.title),
-                  h('span', { className: 'wb-ws-path' }, workspace.path))))),
-
-            h('div', { className: 'wb-manual' },
-              h('input', {
-                className: 'wb-input',
-                value: manual,
-                placeholder: '手动添加工作区路径（绝对路径）',
-                onChange: event => {
-                  setManual(event.target.value)
-                  setManualError('')
-                },
-                onKeyDown: event => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    addManual()
-                  }
-                },
-              }),
-              h('button', { className: 'wb-btn wb-btn-ghost', onClick: addManual, disabled: !manual.trim() }, Icon({ name: 'plus', size: 13 }), '添加')),
-            manualError ? h('p', { className: 'wb-error-text' }, manualError) : null,
-
-            selected.length > 0
-              ? h('div', { className: 'wb-selected' },
-                selected.map(workspace => h('span', { key: workspace.path, className: 'wb-chip wb-chip-ws', title: workspace.path },
-                  Icon({ name: 'layers', size: 11 }),
-                  h('span', { className: 'wb-chip-text' }, workspace.title),
-                  h('button', {
-                    className: 'wb-chip-x',
-                    title: '取消关联',
-                    onClick: () => set({ workspaces: selected.filter(item => pathKey(item.path) !== pathKey(workspace.path)) }),
-                  }, Icon({ name: 'close', size: 10 })))))
-              : null),
-
-          dialog.mode === 'edit' && linkedTodos.length > 0
-            ? h('div', { className: 'wb-section' },
-              h('div', { className: 'wb-section-head' }, h('h3', null, '项目里的待办'), h('span', { className: 'wb-hint' }, linkedTodos.length + ' 条')),
-              h('ul', { className: 'wb-mini-list' },
-                linkedTodos.slice(0, 6).map(todo => h('li', { key: todo.id, className: todo.done ? 'done' : '' },
-                  h('span', { className: 'wb-mini-dot' }),
-                  h('span', { className: 'wb-mini-text' }, todo.title),
-                  todo.due ? h('span', { className: 'wb-mini-meta' }, shortTime(todo.due + 'T00:00:00')) : null)),
-                linkedTodos.length > 6 ? h('li', { className: 'wb-mini-more' }, '还有 ' + (linkedTodos.length - 6) + ' 条') : null))
-            : null),
-
+          paneBar,
+          pane === 'info' ? infoPane : (pane === 'resources' ? resourcesPane : workspacesPane)),
         h('div', { className: 'wb-dialog-foot' },
           h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '取消'),
           h('button', {
@@ -487,7 +785,20 @@ window.__ModuleLoader__.load({
       const visibleProjects = useMemo(() => projects.filter(project => {
         if (projectStatus !== 'all' && project.status !== projectStatus) return false
         if (!needle) return true
-        return (project.name + '\n' + project.description + '\n' + project.workspaces.map(item => item.path).join('\n'))
+        const resourceText = (project.resources || [])
+          .map(item => [item.name, item.address, item.account, item.note].join(' '))
+          .join('\n')
+        return [
+          project.name,
+          project.description,
+          project.manager,
+          project.code,
+          project.kickoffMail,
+          project.kickoff,
+          resourceText,
+          project.workspaces.map(item => item.path).join('\n'),
+        ]
+          .join('\n')
           .toLowerCase()
           .includes(needle)
       }), [projects, projectStatus, needle])
@@ -543,17 +854,37 @@ window.__ModuleLoader__.load({
 
       const openCreateProject = () => setDialog({
         mode: 'create',
-        draft: { id: '', name: '', description: '', status: 'active', workspaces: [] },
+        pane: 'info',
+        draft: {
+          id: '',
+          name: '',
+          description: '',
+          status: 'active',
+          manager: '',
+          code: '',
+          amount: '',
+          kickoff: '',
+          kickoffMail: '',
+          workspaces: [],
+          resources: [],
+        },
       })
 
-      const openEditProject = project => setDialog({
+      const openEditProject = (project, pane = 'info') => setDialog({
         mode: 'edit',
+        pane,
         draft: {
           id: project.id,
           name: project.name,
           description: project.description,
           status: project.status,
+          manager: project.manager || '',
+          code: project.code || '',
+          amount: project.amount ? String(project.amount) : '',
+          kickoff: project.kickoff || '',
+          kickoffMail: project.kickoffMail || '',
           workspaces: project.workspaces.map(item => ({ id: item.id, title: item.title, path: item.path })),
+          resources: (project.resources || []).map(item => ({ ...item })),
         },
       })
 
@@ -565,7 +896,13 @@ window.__ModuleLoader__.load({
           name: draft.name,
           description: draft.description,
           status: draft.status,
+          manager: draft.manager,
+          code: draft.code,
+          amount: draft.amount,
+          kickoff: draft.kickoff,
+          kickoffMail: draft.kickoffMail,
           workspaces: draft.workspaces,
+          resources: draft.resources,
         }
         const data = dialog.mode === 'edit'
           ? await act('/project/update', { id: draft.id, ...payload }, '项目已更新')
@@ -717,9 +1054,8 @@ window.__ModuleLoader__.load({
         : h('div', { className: 'wb-projects' }, visibleProjects.map(project => h(ProjectCard, {
           key: project.id,
           project,
-          todos,
           armed: armed === 'project:' + project.id,
-          onEdit: openEditProject,
+          onEdit: (item, pane) => openEditProject(item, pane),
           onDelete: item => requestDelete('project', item.id),
           onAddTodo: addTodoForProject,
         })))
@@ -800,6 +1136,7 @@ window.__ModuleLoader__.load({
           onChange: draft => setDialog({ ...dialog, draft }),
           onSave: saveProject,
           onClose: () => setDialog(null),
+          onNotify: flash,
         }) : null,
 
         toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
@@ -994,6 +1331,16 @@ window.__ModuleLoader__.load({
       .wb-project-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
       .wb-project-foot .wb-row-actions { margin-left: auto; }
 
+      .wb-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+      .wb-fact { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: 11.5px; color: var(--wb-faint); }
+      .wb-fact-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-res-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; }
+      .wb-chip-res { cursor: pointer; }
+      .wb-chip-res b { margin-left: 2px; font-weight: 600; color: var(--wb-ink); }
+      .wb-chip-res:hover { border-color: var(--wb-accent); color: var(--wb-accent); }
+      .wb-chip-res:hover b { color: var(--wb-accent); }
+      .wb-chip-res.muted { cursor: default; }
+
       .wb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 54px 20px; text-align: center; }
       .wb-empty-icon { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--wb-sunken); color: var(--wb-faint); }
       .wb-empty-title { margin: 4px 0 0; font-size: 13.5px; font-weight: 550; }
@@ -1016,6 +1363,7 @@ window.__ModuleLoader__.load({
       .wb-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--wb-line); }
 
       .wb-section { border-top: 1px solid var(--wb-line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+      .wb-subsection { border-top: 1px solid var(--wb-line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
       .wb-section-head { display: flex; align-items: baseline; gap: 8px; }
       .wb-section-head h3 { margin: 0; font-size: 12.5px; font-weight: 600; }
       .wb-section-head .wb-hint { margin-left: auto; }
@@ -1048,6 +1396,36 @@ window.__ModuleLoader__.load({
       .wb-mini-meta { margin-left: auto; font-size: 11px; color: var(--wb-faint); }
       .wb-mini-more { color: var(--wb-faint); background: transparent !important; padding-left: 0 !important; }
 
+      .wb-dialog-wide { width: min(720px, 100%); }
+      .wb-pane-box { display: flex; flex-direction: column; gap: 11px; }
+      .wb-form-row { display: flex; gap: 10px; flex-wrap: wrap; }
+      .wb-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      .wb-btn-block { width: 100%; justify-content: center; border-style: dashed; }
+      .wb-seg-block { display: flex; width: 100%; }
+      .wb-seg-block .wb-seg-item { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 8px; }
+      .wb-seg-count { font-size: 10px; padding: 0 5px; border-radius: 999px; background: var(--wb-sunken); color: var(--wb-faint); }
+      .wb-seg-item.on .wb-seg-count { background: var(--wb-accent-soft); color: var(--wb-accent); }
+
+      .wb-res-form { display: flex; flex-direction: column; gap: 9px; padding: 11px; border: 1px dashed var(--wb-line-strong); border-radius: 10px; background: var(--wb-sunken); }
+      .wb-res-group { display: flex; flex-direction: column; gap: 5px; }
+      .wb-res-group-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--wb-faint); }
+      .wb-res-group-head .wb-hint { margin-left: auto; font-weight: 400; }
+      .wb-res {
+        display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 9px; align-items: start;
+        padding: 8px 10px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-raised);
+      }
+      .wb-res:hover { border-color: var(--wb-line-strong); }
+      .wb-res-icon { display: inline-flex; padding-top: 1px; color: var(--wb-accent); }
+      .wb-res-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+      .wb-res-name { font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-res-meta { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--wb-faint); }
+      .wb-res-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .wb-res-account { display: inline-flex; align-items: center; gap: 3px; }
+      .wb-res-secret { display: inline-flex; align-items: center; gap: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .wb-res-secret .masked { letter-spacing: 1px; }
+      .wb-res-note { margin: 1px 0 0; font-size: 11px; color: var(--wb-faint); }
+      .wb-icon-btn.tiny { width: 20px; height: 20px; }
+
       .wb-footer { display: flex; align-items: center; gap: 5px; margin-top: 18px; padding-top: 10px; border-top: 1px dashed var(--wb-line); font-size: 11px; color: var(--wb-faint); }
 
       .wb-toast {
@@ -1071,6 +1449,7 @@ window.__ModuleLoader__.load({
         .wb-projects { grid-template-columns: minmax(0, 1fr); }
         .wb-select-wide { max-width: none; }
         .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
+        .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
       }
     `
 

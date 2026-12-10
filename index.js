@@ -48,6 +48,17 @@ function installTools(ctx, service) {
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
   }
 
+  // The service treats "key present" as "field being edited", so forwarding an
+  // absent argument as undefined would silently clear the field instead of
+  // leaving it alone. Drop undefined keys before they reach the service.
+  function provided(patch) {
+    const result = {}
+    for (const [key, value] of Object.entries(patch)) {
+      if (value !== undefined) result[key] = value
+    }
+    return result
+  }
+
   ctx.effect(() => ctx.tools.register({
     name: 'workbench',
     description: '读写 DSH 工作台：查看待办和项目，新增/更新/完成/删除待办，新增/更新/删除项目，列出可关联的 DSH 工作区。项目和待办都保存在本机。',
@@ -82,10 +93,21 @@ function installTools(ctx, service) {
         name: { type: 'string', description: '项目名称。' },
         description: { type: 'string', description: '项目描述。' },
         status: { type: 'string', enum: ['active', 'paused', 'done'], description: '项目状态。' },
+        manager: { type: 'string', description: '项目经理。' },
+        code: { type: 'string', description: '项目编码。' },
+        amount: { type: 'number', description: '项目金额，单位元，可留空。' },
+        kickoff: { type: 'string', description: '立项时间，格式 YYYY-MM-DD；空字符串表示不填。' },
+        kickoffMail: { type: 'string', description: '立项邮件：主题、邮件链接或关键说明。' },
         workspaces: {
           type: 'array',
           items: { type: 'object', additionalProperties: true },
           description: '项目关联的 DSH 工作区，每项 {path, title?, id?}，path 必须是绝对路径。',
+        },
+        resources: {
+          type: 'array',
+          items: { type: 'object', additionalProperties: true },
+          description: '项目的数据库/服务器/系统地址/账号，每项 {kind, name, address?, account?, secret?, note?}。'
+            + 'kind 取 db、server、url、account；传入时会整体替换原有清单，不传则保持不变。',
         },
       },
     },
@@ -96,15 +118,15 @@ function installTools(ctx, service) {
         case 'workspaces':
           return { workspaces: await service.listWorkspaces() }
         case 'addtodo':
-          return service.createTodo({
+          return service.createTodo(provided({
             title: args.title,
             note: args.note,
             priority: args.priority,
             due: args.due,
             projectId: args.projectId,
-          })
+          }))
         case 'updatetodo':
-          return service.updateTodo({
+          return service.updateTodo(provided({
             id: args.id,
             title: args.title,
             note: args.note,
@@ -112,26 +134,38 @@ function installTools(ctx, service) {
             due: args.due,
             projectId: args.projectId,
             done: args.done,
-          })
+          }))
         case 'donetodo':
           return service.updateTodo({ id: args.id, done: args.done !== false })
         case 'removetodo':
           return service.removeTodo({ id: args.id })
         case 'addproject':
-          return service.createProject({
+          return service.createProject(provided({
             name: args.name,
             description: args.description,
             status: args.status,
+            manager: args.manager,
+            code: args.code,
+            amount: args.amount,
+            kickoff: args.kickoff,
+            kickoffMail: args.kickoffMail,
             workspaces: args.workspaces,
-          })
+            resources: args.resources,
+          }))
         case 'updateproject':
-          return service.updateProject({
+          return service.updateProject(provided({
             id: args.id,
             name: args.name,
             description: args.description,
             status: args.status,
+            manager: args.manager,
+            code: args.code,
+            amount: args.amount,
+            kickoff: args.kickoff,
+            kickoffMail: args.kickoffMail,
             workspaces: args.workspaces,
-          })
+            resources: args.resources,
+          }))
         case 'removeproject':
           return service.removeProject({ id: args.id })
         default:
@@ -167,7 +201,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.0.1',
+    version: '1.1.0',
     dataPath: service.dataPath,
   }))
 

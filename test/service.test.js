@@ -184,6 +184,100 @@ test('数据写盘后新实例能读回', async () => {
   assert.equal(view.todos[0].title, '持久化')
 })
 
+test('项目档案字段能存能改，未提交的字段保持原样', async () => {
+  const { service } = await setup()
+  const created = await service.createProject({
+    name: '商城改造',
+    manager: '张伟',
+    code: 'SH-2026-012',
+    amount: '1280000',
+    kickoff: '2026-03-01',
+    kickoffMail: '关于商城立项的邮件',
+  })
+  const project = created.projects[0]
+  assert.equal(project.manager, '张伟')
+  assert.equal(project.code, 'SH-2026-012')
+  assert.equal(project.amount, 1280000)
+  assert.equal(project.kickoff, '2026-03-01')
+  assert.equal(project.kickoffMail, '关于商城立项的邮件')
+
+  // Only the description is submitted; the rest must survive untouched.
+  const updated = await service.updateProject({ id: project.id, description: '换了描述' })
+  const after = updated.projects[0]
+  assert.equal(after.description, '换了描述')
+  assert.equal(after.manager, '张伟')
+  assert.equal(after.amount, 1280000)
+  assert.equal(after.kickoff, '2026-03-01')
+})
+
+test('金额清空和非法金额的处理', async () => {
+  const { service } = await setup()
+  const created = await service.createProject({ name: '金额项目', amount: 100 })
+  const id = created.projects[0].id
+  await assert.rejects(() => service.updateProject({ id, amount: 'abc' }), /金额必须是数字/)
+  await assert.rejects(() => service.updateProject({ id, amount: -1 }), /不能是负数/)
+  const cleared = await service.updateProject({ id, amount: '' })
+  assert.equal(cleared.projects[0].amount, 0)
+})
+
+test('立项时间必须是 YYYY-MM-DD', async () => {
+  const { service } = await setup()
+  await assert.rejects(
+    () => service.createProject({ name: '项目', kickoff: '2026/03/01' }),
+    /立项时间/,
+  )
+})
+
+test('资源清单按类型保存，取消整份清单也能清空', async () => {
+  const { service } = await setup()
+  const created = await service.createProject({
+    name: '带资源的项目',
+    resources: [
+      { kind: 'db', name: '商城生产库', address: '10.0.0.12:5432/sh_emall', account: 'mall_reader', secret: 'p@ss word', note: '只读' },
+      { kind: 'server', name: '应用服务器 A', address: '10.0.0.21' },
+      { kind: 'url', name: '测试环境', address: 'http://61.53.229.118:8080/rest' },
+      { kind: 'account', name: '浪潮接口', account: 'lc_api', secret: 's3cret' },
+    ],
+  })
+  const [project] = created.projects
+  assert.equal(project.resources.length, 4)
+  assert.deepEqual(project.resources.map(item => item.kind), ['db', 'server', 'url', 'account'])
+  assert.equal(project.resources[0].secret, 'p@ss word')
+
+  const emptied = await service.updateProject({ id: project.id, resources: [] })
+  assert.deepEqual(emptied.projects[0].resources, [])
+})
+
+test('非法资源类型被拒绝，空条目被忽略', async () => {
+  const { service } = await setup()
+  await assert.rejects(
+    () => service.createProject({ name: '项目', resources: [{ kind: 'ftp', name: 'x' }] }),
+    /资源类型/,
+  )
+  const created = await service.createProject({
+    name: '项目',
+    resources: [{ name: '   ' }, { name: '有效资源', kind: 'server' }],
+  })
+  assert.equal(created.projects[0].resources.length, 1)
+  assert.equal(created.projects[0].resources[0].name, '有效资源')
+})
+
+test('项目档案写入后新实例能读回', async () => {
+  const { service, workDir, workspaces } = await setup()
+  await service.createProject({
+    name: '持久化项目',
+    manager: '李雷',
+    amount: 88.5,
+    resources: [{ kind: 'server', name: '跳板机', address: '10.0.0.9', secret: 'keep-me' }],
+  })
+  const ctx = { get: name => (name === 'workspaceRegistry' ? { list: () => workspaces } : undefined) }
+  const reopened = createWorkbenchService({ ctx, options: { filePath: join(workDir, 'data.json') } })
+  const view = await reopened.view()
+  assert.equal(view.projects[0].manager, '李雷')
+  assert.equal(view.projects[0].amount, 88.5)
+  assert.equal(view.projects[0].resources[0].secret, 'keep-me')
+})
+
 test('工作区注册表不可用时仍能读写待办', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-workbench-nows-'))
   const service = createWorkbenchService({

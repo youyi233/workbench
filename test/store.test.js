@@ -62,6 +62,65 @@ test('工作区去重并补齐标题', () => {
   assert.equal(data.projects[0].workspaces[0].path, 'D:\\proj\\demo')
 })
 
+test('旧数据没有档案字段时补成空值', () => {
+  const data = normalizeData({ projects: [{ name: '老项目' }] })
+  const [project] = data.projects
+  assert.equal(project.manager, '')
+  assert.equal(project.code, '')
+  assert.equal(project.amount, 0)
+  assert.equal(project.kickoff, '')
+  assert.equal(project.kickoffMail, '')
+  assert.deepEqual(project.resources, [])
+})
+
+test('项目档案字段会去掉多余空白，金额容忍千分位', () => {
+  const data = normalizeData({
+    projects: [{
+      name: '项目',
+      manager: '  张伟 ',
+      code: ' SH-2026-012 ',
+      amount: '1,280,000',
+      kickoff: '2026-03-01',
+      kickoffMail: ' 关于商城立项的邮件 ',
+    }],
+  })
+  const [project] = data.projects
+  assert.equal(project.manager, '张伟')
+  assert.equal(project.code, 'SH-2026-012')
+  assert.equal(project.amount, 1280000)
+  assert.equal(project.kickoff, '2026-03-01')
+  assert.equal(project.kickoffMail, '关于商城立项的邮件')
+})
+
+test('资源清单丢弃空条目、未知类型回落为数据库', () => {
+  const data = normalizeData({
+    projects: [{
+      name: '项目',
+      resources: [
+        { name: '', address: '', account: '' },
+        { kind: 'server', name: '应用服务器', address: '10.0.0.21' },
+        { kind: 'ftp', name: '奇怪类型', address: 'x' },
+        { kind: 'db', name: '商城库', account: 'mall', secret: ' p@ss ', note: '只读' },
+      ],
+    }],
+  })
+  const list = data.projects[0].resources
+  assert.equal(list.length, 3)
+  assert.equal(list[0].kind, 'server')
+  assert.equal(list[1].kind, 'db')
+  assert.equal(list[2].secret, ' p@ss ')
+  assert.ok(list.every(item => item.id))
+  assert.notEqual(list[0].id, list[1].id)
+})
+
+test('坏金额和坏立项日期回落到空值', () => {
+  const data = normalizeData({
+    projects: [{ name: '项目', amount: 'abc', kickoff: '二〇二六年' }],
+  })
+  assert.equal(data.projects[0].amount, 0)
+  assert.equal(data.projects[0].kickoff, '')
+})
+
 test('写入后可以重新读回，且是格式化 JSON', async () => {
   const filePath = await tempFile()
   const store = createStore({ filePath })
