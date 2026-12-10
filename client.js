@@ -309,7 +309,14 @@ window.__ModuleLoader__.load({
             RESOURCE_META[item.kind].label,
             h('b', null, item.count))),
           h('span', { className: 'wb-chip wb-chip-res muted' }, '共 ' + resources.length + ' 项'))
-          : null,
+          : h('button', {
+            className: 'wb-res-empty',
+            title: '维护这个项目的数据库、服务器、系统地址和账号',
+            onClick: () => onEdit(project, 'resources'),
+          },
+          h(Icon, { name: 'database', size: 12 }),
+          h('span', null, '数据库 / 服务器 / 系统地址 / 账号'),
+          h('span', { className: 'wb-res-empty-add' }, '＋ 维护')),
         h('div', { className: 'wb-project-ws' },
           project.workspaces.length === 0
             ? h('span', { className: 'wb-hint' }, Icon({ name: 'layers', size: 12 }), '未关联 DSH 工作区')
@@ -496,7 +503,7 @@ window.__ModuleLoader__.load({
 
       const panes = [
         { id: 'info', label: '项目信息' },
-        { id: 'resources', label: '资源与账号', count: resources.length },
+        { id: 'resources', label: '资源与账号', count: resources.length, showZero: true },
         { id: 'workspaces', label: 'DSH 工作区', count: selected.length },
       ]
 
@@ -505,7 +512,7 @@ window.__ModuleLoader__.load({
           key: item.id,
           className: 'wb-seg-item' + (pane === item.id ? ' on' : ''),
           onClick: () => setPane(item.id),
-        }, item.label, item.count ? h('span', { className: 'wb-seg-count' }, item.count) : null)))
+        }, item.label, item.count || item.showZero ? h('span', { className: 'wb-seg-count' }, item.count || 0) : null)))
 
       const infoPane = h('div', { className: 'wb-pane-box' },
         h('label', { className: 'wb-field' },
@@ -1340,6 +1347,15 @@ window.__ModuleLoader__.load({
       .wb-chip-res:hover { border-color: var(--wb-accent); color: var(--wb-accent); }
       .wb-chip-res:hover b { color: var(--wb-accent); }
       .wb-chip-res.muted { cursor: default; }
+
+      .wb-res-empty {
+        display: flex; align-items: center; gap: 6px; width: 100%;
+        padding: 6px 9px; border: 1px dashed var(--wb-line-strong, var(--wb-line));
+        border-radius: 7px; background: transparent; cursor: pointer;
+        font-size: 11.5px; color: var(--wb-faint); text-align: left;
+      }
+      .wb-res-empty:hover { border-color: var(--wb-accent); color: var(--wb-accent); background: var(--wb-sunken); }
+      .wb-res-empty-add { margin-left: auto; font-size: 11px; opacity: .75; }
 
       .wb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 54px 20px; text-align: center; }
       .wb-empty-icon { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--wb-sunken); color: var(--wb-faint); }
