@@ -33,6 +33,11 @@ window.__ModuleLoader__.load({
       eye: 'M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
       eyeOff: 'M4 4l16 16M9.9 5.3A9.6 9.6 0 0 1 12 5c6 0 9.5 6 9.5 6a15 15 0 0 1-2.7 3.4M6.3 7.6A15.7 15.7 0 0 0 2.5 11S6 17 12 17c1.2 0 2.3-.2 3.3-.6',
       copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+      settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M7 14v6',
+      branch: 'M6 4v10M6 18a2 2 0 1 0 0 .01M18 7a2 2 0 1 0 0-.01M18 9v2a4 4 0 0 1-4 4H9',
+      cloud: 'M7 18a4 4 0 0 1 .6-7.96A5.5 5.5 0 0 1 18 10.5a3.5 3.5 0 0 1-.5 7z',
+      upload: 'M12 16V4M8 8l4-4 4 4M4 20h16',
+      drive: 'M4 4h16v16H4zM9 4v16',
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
@@ -732,6 +737,148 @@ window.__ModuleLoader__.load({
           }, dialog.mode === 'edit' ? '保存' : '创建项目'))))
     }
 
+    function SettingsDialog({ settings, busy, onSave, onTest, onSync, onClose }) {
+      const [draft, setDraft] = useState({ mode: settings.mode, git: { ...settings.git } })
+      const [test, setTest] = useState(null)
+      const [testing, setTesting] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const git = draft.git
+      const setGit = patch => setDraft(current => ({ ...current, git: { ...current.git, ...patch } }))
+      const last = settings.lastSync
+      const isGit = draft.mode === 'git'
+
+      useEffect(() => {
+        const onKey = event => {
+          if (event.key === 'Escape') onClose()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [onClose])
+
+      const runTest = async () => {
+        setTesting(true)
+        setTest(null)
+        try {
+          const result = await onTest(draft)
+          setTest(result || { ok: false, message: '测试没有返回结果' })
+        } catch (error) {
+          setTest({ ok: false, message: error.message })
+        } finally {
+          setTesting(false)
+        }
+      }
+
+      const save = async () => {
+        setSaving(true)
+        try {
+          if (await onSave(draft)) onClose()
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const field = (label, value, onChange, placeholder = '', grow = false) => h('label', {
+        className: 'wb-field' + (grow ? ' wb-field-grow' : ''),
+      },
+      h('span', null, label),
+      h('input', {
+        className: 'wb-input',
+        value,
+        placeholder,
+        onChange: event => onChange(event.target.value),
+      }))
+
+      const segBar = h('div', { className: 'wb-seg wb-seg-block' },
+        h('button', {
+          className: 'wb-seg-item' + (isGit ? '' : ' on'),
+          onClick: () => setDraft(current => ({ ...current, mode: 'local' })),
+        }, h(Icon, { name: 'drive', size: 12 }), '本地文件'),
+        h('button', {
+          className: 'wb-seg-item' + (isGit ? ' on' : ''),
+          onClick: () => setDraft(current => ({ ...current, mode: 'git' })),
+        }, h(Icon, { name: 'branch', size: 12 }), 'Git 仓库'))
+
+      const localPane = h('div', { className: 'wb-pane-box' },
+        h('p', { className: 'wb-section-hint' }, '数据就存在本机这一个 JSON 文件里，不涉及 git、不联网、不推送。'),
+        h('label', { className: 'wb-field' },
+          h('span', null, '数据文件'),
+          h('input', { className: 'wb-input', value: settings.localPath, readOnly: true })),
+        h('p', { className: 'wb-section-hint' },
+          '想多台机器共用或留版本历史，切到「Git 仓库」，填一个空仓库地址即可；切换时数据会跟着搬过去。'))
+
+      const gitPane = h('div', { className: 'wb-pane-box' },
+        h('p', { className: 'wb-section-hint' },
+          '数据改存到下面这个本地目录里的 JSON 文件，每改一次自动 commit；开启自动推送后还会 push 到远端。'
+          + '目录不存在会自动创建：远端有提交就 clone，空仓库就 init。凭据用这台机器已有的 git 配置（SSH key / credential helper），插件不保存任何账号密码。'),
+        field('仓库地址', git.remote, value => setGit({ remote: value }),
+          'https://github.com/you/workbench-data.git 或 git@github.com:you/workbench-data.git（留空只建本地仓库）'),
+        field('本地目录', git.dir, value => setGit({ dir: value }), settings.defaults.dir),
+        h('div', { className: 'wb-form-row' },
+          field('分支', git.branch, value => setGit({ branch: value }), 'main', true),
+          field('数据文件名', git.fileName, value => setGit({ fileName: value }), 'data.json', true)),
+        h('div', { className: 'wb-form-row' },
+          field('提交人姓名', git.authorName, value => setGit({ authorName: value }), settings.defaults.authorName, true),
+          field('提交人邮箱', git.authorEmail, value => setGit({ authorEmail: value }), settings.defaults.authorEmail, true)),
+        field('提交说明', git.message, value => setGit({ message: value }), settings.defaults.message),
+        h('label', { className: 'wb-check-row' },
+          h('input', {
+            type: 'checkbox',
+            checked: git.autoPush !== false,
+            onChange: event => setGit({ autoPush: event.target.checked }),
+          }),
+          h('span', null, '每次保存后自动 push 到远端'),
+          h('span', { className: 'wb-hint' }, git.remote ? '' : '（没填仓库地址时会跳过推送）')),
+        test
+          ? h('div', { className: 'wb-test-box ' + (test.ok ? 'ok' : 'bad') },
+            h(Icon, { name: test.ok ? 'check' : 'alert', size: 13 }),
+            h('span', null, test.message),
+            test.gitVersion ? h('span', { className: 'wb-hint' }, test.gitVersion) : null)
+          : null)
+
+      const lastBox = last
+        ? h('div', { className: 'wb-section' },
+          h('div', { className: 'wb-section-head' },
+            h('h3', null, '上次同步'),
+            h('span', { className: 'wb-hint' }, shortTime(last.at))),
+          h('p', { className: 'wb-section-hint' },
+            (last.ok ? '成功' : '失败') + ' · ' + (last.message || '无说明')
+            + (last.commit ? ' · ' + last.commit : '')
+            + (last.branch ? ' · ' + last.branch : '')))
+        : null
+
+      const foot = h('div', { className: 'wb-dialog-foot' },
+        h('button', {
+          className: 'wb-btn wb-btn-ghost',
+          onClick: runTest,
+          disabled: busy || testing || !isGit,
+          title: isGit ? '检查 git 是否可用、远端是否能访问' : '本地模式不需要测试',
+        }, Icon({ name: 'settings', size: 13 }), testing ? '测试中' : '测试连接'),
+        settings.mode === 'git'
+          ? h('button', { className: 'wb-btn wb-btn-ghost', onClick: onSync, disabled: busy },
+            Icon({ name: 'upload', size: 13 }), '立即同步')
+          : null,
+        h('span', { className: 'wb-stat-spacer' }),
+        h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '取消'),
+        h('button', {
+          className: 'wb-btn wb-btn-primary',
+          onClick: save,
+          disabled: busy || saving,
+        }, saving ? '保存中' : '保存'))
+
+      return h('div', {
+        className: 'wb-overlay',
+        onMouseDown: event => {
+          if (event.target === event.currentTarget) onClose()
+        },
+      },
+      h('div', { className: 'wb-dialog wb-dialog-wide', role: 'dialog', 'aria-modal': true },
+        h('div', { className: 'wb-dialog-head' },
+          h('h2', null, '数据存储'),
+          h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
+        h('div', { className: 'wb-dialog-body' }, segBar, isGit ? gitPane : localPane, lastBox),
+        foot))
+    }
+
     function Panel() {
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
@@ -751,6 +898,7 @@ window.__ModuleLoader__.load({
       })
       const [editor, setEditor] = useState(null)
       const [dialog, setDialog] = useState(null)
+      const [settingsOpen, setSettingsOpen] = useState(false)
       const [armed, setArmed] = useState('')
       const [toast, setToast] = useState(null)
       const titleRef = useRef(null)
@@ -790,7 +938,12 @@ window.__ModuleLoader__.load({
           const data = await api(path, body)
           setState(data)
           setError('')
-          if (okText) flash(okText)
+          // 数据已经落盘，只有推送失败；这种情况比「已添加待办」更该让用户看到。
+          if (data?.sync && data.sync.ok === false) {
+            flash('已存到本地，但同步失败：' + data.sync.message, 'warn')
+          } else if (okText) {
+            flash(okText)
+          }
           return data
         } catch (actionError) {
           setError(actionError.message)
@@ -992,6 +1145,55 @@ window.__ModuleLoader__.load({
         window.setTimeout(() => titleRef.current?.focus(), 0)
       }
 
+      const settings = state?.settings ?? null
+      const sync = state?.sync ?? null
+
+      const saveSettings = async draft => {
+        setBusy(true)
+        try {
+          const data = await api('/settings/save', draft)
+          setState(data)
+          setError('')
+          if (data?.sync && data.sync.ok === false) {
+            flash('已切到 Git 仓库，但首次同步失败：' + data.sync.message, 'warn')
+          } else if (data?.sync) {
+            flash('已切到 Git 仓库：' + data.sync.message)
+          } else {
+            flash('已切回本地文件存储')
+          }
+          if (data?.migration?.backup) {
+            window.setTimeout(() => flash('旧数据已备份到 ' + data.migration.backup, 'warn'), 200)
+          }
+          return true
+        } catch (saveError) {
+          setError(saveError.message)
+          flash(saveError.message, 'error')
+          return false
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const testGit = draft => api('/settings/test', draft)
+
+      const syncNow = async () => {
+        setBusy(true)
+        try {
+          const data = await api('/sync', {})
+          setState(data)
+          const result = data?.sync
+          if (result) {
+            flash(result.ok ? 'Git 同步：' + result.message : 'Git 同步失败：' + result.message, result.ok ? 'ok' : 'error')
+          }
+          return data
+        } catch (syncError) {
+          flash(syncError.message, 'error')
+          return null
+        } finally {
+          setBusy(false)
+        }
+      }
+
       const openCount = stats.openTodos ?? todos.filter(todo => !todo.done).length
       const projectCount = stats.projects ?? projects.length
       const subtitle = [
@@ -1016,6 +1218,19 @@ window.__ModuleLoader__.load({
         h('button', { className: 'wb-stat', onClick: () => setTab('projects') },
           h('b', null, stats.linkedProjects ?? 0), h('span', null, '已关联工作区')),
         h('span', { className: 'wb-stat-spacer' }),
+        settings?.mode === 'git'
+          ? h('button', {
+            className: 'wb-stat sync' + (sync && sync.ok === false ? ' danger' : ''),
+            onClick: () => setSettingsOpen(true),
+            title: sync ? sync.message : '数据存在 Git 仓库里',
+          },
+          h(Icon, { name: 'branch', size: 12 }),
+          h('span', null, sync
+            ? (sync.ok === false ? '同步失败' : (sync.pushed ? '已推送' : '已提交'))
+            : 'Git 仓库'))
+          : null,
+        h('button', { className: 'wb-stat refresh', onClick: () => setSettingsOpen(true), title: '数据存储设置' },
+          h(Icon, { name: 'settings', size: 13 }), h('span', null, '设置')),
         h('button', { className: 'wb-stat refresh', onClick: () => load(false), disabled: busy, title: '重新读取数据' },
           h(Icon, { name: 'refresh', size: 13 }), h('span', null, busy ? '同步中' : '刷新')))
 
@@ -1168,8 +1383,10 @@ window.__ModuleLoader__.load({
       }, label, h('span', { className: 'wb-tab-count' }, count))
 
       const footer = h('div', { className: 'wb-footer' },
-        h(Icon, { name: 'note', size: 12 }),
-        h('span', null, '数据保存在 ' + (state?.dataPath || '本机') + '，只在本机读写。'))
+        h(Icon, { name: settings?.mode === 'git' ? 'branch' : 'note', size: 12 }),
+        h('span', null, settings?.mode === 'git'
+          ? '数据保存在 Git 仓库 ' + (state?.dataPath || '') + (sync?.ok === false ? '（上次同步失败）' : '')
+          : '数据保存在 ' + (state?.dataPath || '本机') + '，只在本机读写。'))
 
       return h('div', { className: 'wb-root' },
         h('header', { className: 'wb-head' },
@@ -1241,6 +1458,15 @@ window.__ModuleLoader__.load({
           onNotify: flash,
         }) : null,
 
+        settingsOpen && settings ? h(SettingsDialog, {
+          settings,
+          busy,
+          onSave: saveSettings,
+          onTest: testGit,
+          onSync: syncNow,
+          onClose: () => setSettingsOpen(false),
+        }) : null,
+
         toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
     }
 
@@ -1294,7 +1520,10 @@ window.__ModuleLoader__.load({
       .wb-stat span { font-size: 12px; }
       .wb-stat.warn b { color: var(--wb-warn); }
       .wb-stat.danger b { color: var(--wb-danger); }
-      .wb-stat.refresh { margin-left: auto; cursor: pointer; }
+      .wb-stat.refresh { cursor: pointer; }
+      .wb-stat.sync { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 30%, transparent); }
+      .wb-stat.sync span { color: var(--wb-accent); }
+      .wb-stat.sync.danger, .wb-stat.sync.danger span { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); }
       .wb-stat-spacer { flex: 1 1 auto; }
 
       .wb-tabs { display: flex; align-items: center; gap: 4px; padding: 0 22px; border-bottom: 1px solid var(--wb-line); flex-wrap: wrap; }
@@ -1525,6 +1754,18 @@ window.__ModuleLoader__.load({
       .wb-seg-block .wb-seg-item { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 8px; }
       .wb-seg-count { font-size: 10px; padding: 0 5px; border-radius: 999px; background: var(--wb-sunken); color: var(--wb-faint); }
       .wb-seg-item.on .wb-seg-count { background: var(--wb-accent-soft); color: var(--wb-accent); }
+
+      .wb-check-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+      .wb-check-row input { width: 14px; height: 14px; accent-color: var(--wb-accent); cursor: pointer; }
+      .wb-check-row .wb-hint { font-size: 11.5px; }
+      .wb-test-box {
+        display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+        padding: 8px 10px; border-radius: 8px; font-size: 12px;
+        border: 1px solid var(--wb-line); background: var(--wb-sunken);
+      }
+      .wb-test-box.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 35%, transparent); background: color-mix(in srgb, var(--wb-ok) 7%, transparent); }
+      .wb-test-box.bad { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 35%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }
+      .wb-test-box .wb-hint { margin-left: auto; }
 
       .wb-res-form { display: flex; flex-direction: column; gap: 9px; padding: 11px; border: 1px dashed var(--wb-line-strong); border-radius: 10px; background: var(--wb-sunken); }
       .wb-res-group { display: flex; flex-direction: column; gap: 5px; }

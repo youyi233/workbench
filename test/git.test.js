@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createWorkbenchService } from '../lib/service.js'
+
+const gitReady = (() => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+}
+
+async function setup(options = {}) {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-wb-git-'))
+  const remote = join(base, 'remote.git')
+  if (options.bare !== false) execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
+  const repoDir = join(base, 'repo')
+  const service = createWorkbenchService({
+    ctx: { get: () => undefined },
+    options: {
+      filePath: join(base, 'local', 'data.json'),
+      settingsPath: join(base, 'config.json'),
+    },
+  })
+  return { base, remote, repoDir, service }
+}
+
+function gitSettings(repoDir, remote, extra = {}) {
+  return {
+    mode: 'git',
+    git: {
+      remote,
+      dir: repoDir,
+      branch: 'main',
+      fileName: 'data.json',
+      authorName: '测试',
+      authorEmail: 'test@example.com',
+      autoPush: true,
+      message: 'chore: update workbench data',
+      ...extra,
+    },
+  }
+}
+
+test('切到 git 模式：建仓库、数据写进仓库、提交并推送', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  const state = await service.saveSettings(gitSettings(repoDir, remote))
+  assert.equal(state.settings.mode, 'git')
+  assert.equal(state.dataPath, join(repoDir, 'data.json'))
+  assert.equal(state.settings.git.dir, repoDir)
+
+  const created = await service.createTodo({ title: '写 README' })
+  assert.equal(created.sync.ok, true, created.sync.message)
+  assert.equal(created.sync.changed, true)
+  assert.equal(created.sync.pushed, true)
+  assert.match(created.sync.commit, /^[0-9a-f]{4,}$/)
+
+  const data = JSON.parse(await readFile(join(repoDir, 'data.json'), 'utf8'))
+  assert.equal(data.todos.length, 1)
+  assert.equal(data.todos[0].title, '写 README')
+
+  assert.match(git(repoDir, ['log', '--oneline']), /新增待办/)
+  assert.match(git(remote, ['log', '--oneline', 'main']), /新增待办/)
+})
+
+test('没有变更时跳过提交', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote))
+  await service.createTodo({ title: '一条待办' })
+  const before = git(repoDir, ['rev-parse', 'HEAD'])
+
+  const state = await service.syncNow()
+  assert.equal(state.sync.ok, true)
+  assert.equal(state.sync.changed, false)
+  assert.equal(git(repoDir, ['rev-parse', 'HEAD']), before)
+})
+
+test('关闭自动推送时只提交到本地', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote, { autoPush: false }))
+  const created = await service.createTodo({ title: '本地提交' })
+  assert.equal(created.sync.ok, true)
+  assert.equal(created.sync.changed, true)
+  assert.equal(created.sync.pushed, false)
+  assert.match(created.sync.message, /自动推送已关闭/)
+  // 本地有提交，远端还是空的
+  assert.match(git(repoDir, ['log', '--oneline']), /新增待办/)
+  assert.throws(() => git(remote, ['log', '--oneline', 'main']))
+})
+
+test('不配远端时只建本地仓库', { skip: !gitReady }, async () => {
+  const { repoDir, service } = await setup({ bare: false })
+  const state = await service.saveSettings(gitSettings(repoDir, ''))
+  assert.equal(state.settings.mode, 'git')
+  const created = await service.createTodo({ title: '离线仓库' })
+  assert.equal(created.sync.ok, true)
+  assert.equal(created.sync.pushed, false)
+  assert.match(created.sync.message, /未配置远端地址/)
+  assert.match(git(repoDir, ['log', '--oneline']), /新增待办/)
+})
+
+test('切回本地模式会把数据带回本地文件', { skip: !gitReady }, async () => {
+  const { base, remote, repoDir, service } = await setup()
+  await service.saveSettings(gitSettings(repoDir, remote))
+  await service.createTodo({ title: '仓库里的待办' })
+
+  const back = await service.saveSettings({ mode: 'local' })
+  assert.equal(back.settings.mode, 'local')
+  const localFile = join(base, 'local', 'data.json')
+  assert.equal(back.dataPath, localFile)
+  const data = JSON.parse(await readFile(localFile, 'utf8'))
+  assert.equal(data.todos[0].title, '仓库里的待办')
+
+  const created = await service.createTodo({ title: '本地待办' })
+  assert.equal(created.sync, null)
+  assert.equal(created.settings.mode, 'local')
+})
+
+test('远端不可达时保存失败，模式仍是本地', { skip: !gitReady }, async () => {
+  const { base, repoDir, service } = await setup({ bare: false })
+  await assert.rejects(
+    () => service.saveSettings(gitSettings(repoDir, join(base, 'missing.git'))),
+    /无法访问远端仓库/,
+  )
+  const state = await service.getSettings()
+  assert.equal(state.settings.mode, 'local')
+})
+
+test('目录里已有非仓库文件时拒绝切换', { skip: !gitReady }, async () => {
+  const { base, repoDir, service } = await setup({ bare: false })
+  const fs = await import('node:fs/promises')
+  await fs.mkdir(repoDir, { recursive: true })
+  await fs.writeFile(join(repoDir, 'random.txt'), 'x', 'utf8')
+  await assert.rejects(() => service.saveSettings(gitSettings(repoDir, '')), /不是 git 仓库/)
+})
+
+test('测试连接会报告 git 版本与远端状态', { skip: !gitReady }, async () => {
+  const { remote, repoDir, service } = await setup()
+  const result = await service.testGit(gitSettings(repoDir, remote))
+  assert.equal(result.ok, true)
+  assert.match(result.gitVersion, /^git version/)
+  assert.equal(result.remoteOk, true)
+  assert.match(result.message, /空仓库|个分支/)
+})

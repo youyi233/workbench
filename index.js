@@ -72,6 +72,8 @@ function installTools(ctx, service) {
           type: 'string',
           enum: [
             'state',
+            'settings',
+            'sync',
             'workspaces',
             'addtodo',
             'updatetodo',
@@ -122,6 +124,10 @@ function installTools(ctx, service) {
       switch (args.action) {
         case 'state':
           return service.view()
+        case 'settings':
+          return service.getSettings()
+        case 'sync':
+          return service.syncNow()
         case 'workspaces':
           return { workspaces: await service.listWorkspaces() }
         case 'addtodo':
@@ -212,11 +218,25 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.3.0',
+    version: '1.4.0',
     dataPath: service.dataPath,
   }))
 
   route('/state', 'GET', async () => json(await service.view()))
+
+  route('/settings', 'GET', async () => json(await service.getSettings()))
+
+  route('/settings/save', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.saveSettings(body))
+  })
+
+  route('/settings/test', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.testGit(body))
+  })
+
+  route('/sync', 'POST', async () => json(await service.syncNow()))
 
   route('/workspaces', 'GET', async () => json({
     workspaces: await service.listWorkspaces(),
