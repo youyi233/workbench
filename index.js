@@ -86,6 +86,13 @@ function installTools(ctx, service) {
         id: { type: 'string', description: '待办或项目的 ID。' },
         title: { type: 'string', description: '待办标题。' },
         note: { type: 'string', description: '待办备注。' },
+        category: {
+          type: 'string',
+          enum: ['requirement', 'bug', 'maintenance'],
+          description: '待办类型：requirement 需求、bug 缺陷、maintenance 日常维护；默认 maintenance。'
+            + '选 requirement 时必须同时提供 hours 和 due。',
+        },
+        hours: { type: 'number', description: '工时，单位小时，仅需求类使用；需求类必须大于 0。' },
         priority: { type: 'string', enum: ['low', 'normal', 'high'], description: '待办优先级。' },
         due: { type: 'string', description: '截止日期，格式 YYYY-MM-DD；空字符串表示不设截止日期。' },
         projectId: { type: 'string', description: '待办关联的项目 ID，空字符串表示不关联。' },
@@ -121,7 +128,9 @@ function installTools(ctx, service) {
           return service.createTodo(provided({
             title: args.title,
             note: args.note,
+            category: args.category,
             priority: args.priority,
+            hours: args.hours,
             due: args.due,
             projectId: args.projectId,
           }))
@@ -130,7 +139,9 @@ function installTools(ctx, service) {
             id: args.id,
             title: args.title,
             note: args.note,
+            category: args.category,
             priority: args.priority,
+            hours: args.hours,
             due: args.due,
             projectId: args.projectId,
             done: args.done,
@@ -201,7 +212,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.2.0',
+    version: '1.3.0',
     dataPath: service.dataPath,
   }))
 

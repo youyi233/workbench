@@ -37,13 +37,36 @@ test('待办指向不存在的项目时清空关联', () => {
 
 test('坏字段回落到默认值', () => {
   const data = normalizeData({
-    todos: [{ title: '待办', priority: 'urgent', due: '2026/01/01', done: 'yes' }],
+    todos: [{ title: '待办', category: 'task', hours: 'abc', priority: 'urgent', due: '2026/01/01', done: 'yes' }],
     projects: [{ name: '项目', status: 'unknown' }],
   })
+  assert.equal(data.todos[0].category, 'maintenance')
+  assert.equal(data.todos[0].hours, 0)
   assert.equal(data.todos[0].priority, 'normal')
   assert.equal(data.todos[0].due, '')
   assert.equal(data.todos[0].done, false)
   assert.equal(data.projects[0].status, 'active')
+})
+
+test('旧待办没有类型字段时补成日常维护', () => {
+  const data = normalizeData({ todos: [{ title: '老待办' }] })
+  assert.equal(data.todos[0].category, 'maintenance')
+  assert.equal(data.todos[0].hours, 0)
+})
+
+test('工时容忍「8h」「8 小时」写法，负数与超限归零', () => {
+  const data = normalizeData({
+    todos: [
+      { title: 'a', category: 'requirement', hours: '8h' },
+      { title: 'b', category: 'requirement', hours: '4 小时' },
+      { title: 'c', category: 'requirement', hours: -3 },
+      { title: 'd', category: 'requirement', hours: 99999 },
+    ],
+  })
+  assert.equal(data.todos[0].hours, 8)
+  assert.equal(data.todos[1].hours, 4)
+  assert.equal(data.todos[2].hours, 0)
+  assert.equal(data.todos[3].hours, 0)
 })
 
 test('工作区去重并补齐标题', () => {

@@ -36,6 +36,9 @@ window.__ModuleLoader__.load({
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
+    const CATEGORY_ORDER = ['requirement', 'bug', 'maintenance']
+    const CATEGORY_LABEL = { requirement: '需求', bug: 'BUG', maintenance: '日常维护' }
+    const CATEGORY_SHORT = { requirement: '需求', bug: 'BUG', maintenance: '维护' }
     const STATUS_LABEL = { active: '进行中', paused: '暂停', done: '已完成' }
     const FILTERS = [
       { id: 'open', label: '未完成' },
@@ -207,6 +210,8 @@ window.__ModuleLoader__.load({
 
     function TodoEditor({ draft, projects, onChange, onSave, onCancel }) {
       const set = patch => onChange({ ...draft, ...patch })
+      const needSchedule = draft.category === 'requirement'
+      const missing = needSchedule && (!(Number(draft.hours) > 0) || !draft.due)
       return h('div', { className: 'wb-editor' },
         h('input', {
           className: 'wb-input wb-input-title',
@@ -234,6 +239,13 @@ window.__ModuleLoader__.load({
         }),
         h('div', { className: 'wb-editor-row' },
           h('label', { className: 'wb-field' },
+            h('span', null, '类型'),
+            h('select', {
+              className: 'wb-input',
+              value: draft.category,
+              onChange: event => set({ category: event.target.value }),
+            }, CATEGORY_ORDER.map(id => h('option', { key: id, value: id }, CATEGORY_LABEL[id])))),
+          h('label', { className: 'wb-field' },
             h('span', null, '优先级'),
             h('select', {
               className: 'wb-input',
@@ -241,13 +253,26 @@ window.__ModuleLoader__.load({
               onChange: event => set({ priority: event.target.value }),
             }, h('option', { value: 'high' }, '高'), h('option', { value: 'normal' }, '中'), h('option', { value: 'low' }, '低'))),
           h('label', { className: 'wb-field' },
-            h('span', null, '截止日期'),
+            h('span', null, needSchedule ? '到期时间（必填）' : '截止日期'),
             h('input', {
-              className: 'wb-input',
+              className: 'wb-input' + (needSchedule && !draft.due ? ' need' : ''),
               type: 'date',
               value: draft.due,
               onChange: event => set({ due: event.target.value }),
             })),
+          needSchedule
+            ? h('label', { className: 'wb-field' },
+              h('span', null, '工时（小时）'),
+              h('input', {
+                className: 'wb-input' + (!(Number(draft.hours) > 0) ? ' need' : ''),
+                type: 'number',
+                min: '0.5',
+                step: '0.5',
+                value: draft.hours,
+                placeholder: '例如 8',
+                onChange: event => set({ hours: event.target.value }),
+              }))
+            : null,
           h('label', { className: 'wb-field wb-field-grow' },
             h('span', null, '所属项目'),
             h('select', {
@@ -257,9 +282,14 @@ window.__ModuleLoader__.load({
             },
             h('option', { value: '' }, '不关联项目'),
             projects.map(project => h('option', { key: project.id, value: project.id }, project.name))))),
+        missing ? h('p', { className: 'wb-compose-hint' }, '需求类待办需要同时填写工时和到期时间。') : null,
         h('div', { className: 'wb-editor-actions' },
           h('button', { className: 'wb-btn wb-btn-ghost', onClick: onCancel }, '取消'),
-          h('button', { className: 'wb-btn wb-btn-primary', onClick: onSave, disabled: !draft.title.trim() }, Icon({ name: 'check', size: 14 }), '保存')))
+          h('button', {
+            className: 'wb-btn wb-btn-primary',
+            onClick: onSave,
+            disabled: !draft.title.trim() || missing,
+          }, Icon({ name: 'check', size: 14 }), '保存')))
     }
 
     function ProjectCard({ project, armed, onEdit, onDelete, onAddTodo }) {
@@ -711,7 +741,14 @@ window.__ModuleLoader__.load({
       const [projectStatus, setProjectStatus] = useState('all')
       const [projectFilter, setProjectFilter] = useState('')
       const [query, setQuery] = useState('')
-      const [composer, setComposer] = useState({ title: '', priority: 'normal', due: '', projectId: '' })
+      const [composer, setComposer] = useState({
+        title: '',
+        category: 'maintenance',
+        priority: 'normal',
+        hours: '',
+        due: '',
+        projectId: '',
+      })
       const [editor, setEditor] = useState(null)
       const [dialog, setDialog] = useState(null)
       const [armed, setArmed] = useState('')
@@ -786,7 +823,10 @@ window.__ModuleLoader__.load({
           return false
         }
         if (!needle) return true
-        return (todo.title + '\n' + todo.note).toLowerCase().includes(needle)
+        return [todo.title, todo.note, CATEGORY_LABEL[todo.category] || '', todo.hours ? String(todo.hours) : '']
+          .join('\n')
+          .toLowerCase()
+          .includes(needle)
       }), [todos, filter, projectFilter, needle])
 
       const visibleProjects = useMemo(() => projects.filter(project => {
@@ -816,13 +856,24 @@ window.__ModuleLoader__.load({
           titleRef.current?.focus()
           return
         }
+        const wantSchedule = composer.category === 'requirement'
+        if (wantSchedule && !(Number(composer.hours) > 0)) {
+          flash('需求类待办要填工时（小时）', 'error')
+          return
+        }
+        if (wantSchedule && !composer.due) {
+          flash('需求类待办要填到期时间', 'error')
+          return
+        }
         const data = await act('/todo/create', {
           title,
+          category: composer.category,
           priority: composer.priority,
+          hours: composer.hours === '' ? 0 : Number(composer.hours),
           due: composer.due,
           projectId: composer.projectId,
         }, '已添加待办')
-        if (data) setComposer(current => ({ ...current, title: '', due: '' }))
+        if (data) setComposer(current => ({ ...current, title: '', hours: '', due: '' }))
       }
 
       const toggleTodo = todo => act('/todo/update', { id: todo.id, done: !todo.done })
@@ -832,7 +883,9 @@ window.__ModuleLoader__.load({
         draft: {
           title: todo.title,
           note: todo.note || '',
+          category: todo.category || 'maintenance',
           priority: todo.priority || 'normal',
+          hours: todo.hours ? String(todo.hours) : '',
           due: todo.due || '',
           projectId: todo.projectId || '',
         },
@@ -840,7 +893,22 @@ window.__ModuleLoader__.load({
 
       const saveEdit = async () => {
         if (!editor) return
-        const data = await act('/todo/update', { id: editor.id, ...editor.draft }, '已保存')
+        const draft = editor.draft
+        if (draft.category === 'requirement') {
+          if (!(Number(draft.hours) > 0)) {
+            flash('需求类待办要填工时（小时）', 'error')
+            return
+          }
+          if (!draft.due) {
+            flash('需求类待办要填到期时间', 'error')
+            return
+          }
+        }
+        const data = await act('/todo/update', {
+          id: editor.id,
+          ...draft,
+          hours: draft.hours === '' ? 0 : Number(draft.hours),
+        }, '已保存')
         if (data) setEditor(null)
       }
 
@@ -967,18 +1035,36 @@ window.__ModuleLoader__.load({
         }),
         h('div', { className: 'wb-composer-row' },
           h('select', {
+            className: 'wb-input wb-select wb-select-cat',
+            value: composer.category,
+            title: '类型：需求 / BUG / 日常维护',
+            onChange: event => setComposer(current => ({ ...current, category: event.target.value })),
+          }, CATEGORY_ORDER.map(id => h('option', { key: id, value: id }, CATEGORY_LABEL[id]))),
+          h('select', {
             className: 'wb-input wb-select',
             value: composer.priority,
             title: '优先级',
             onChange: event => setComposer(current => ({ ...current, priority: event.target.value })),
           }, h('option', { value: 'high' }, '高优先'), h('option', { value: 'normal' }, '普通'), h('option', { value: 'low' }, '低优先')),
           h('input', {
-            className: 'wb-input wb-date',
+            className: 'wb-input wb-date' + (composer.category === 'requirement' && !composer.due ? ' need' : ''),
             type: 'date',
             value: composer.due,
-            title: '截止日期',
+            title: composer.category === 'requirement' ? '到期时间（需求必填）' : '截止日期',
             onChange: event => setComposer(current => ({ ...current, due: event.target.value })),
           }),
+          composer.category === 'requirement'
+            ? h('input', {
+              className: 'wb-input wb-hours',
+              type: 'number',
+              min: '0.5',
+              step: '0.5',
+              value: composer.hours,
+              placeholder: '工时 h',
+              title: '工时，单位小时（需求必填）',
+              onChange: event => setComposer(current => ({ ...current, hours: event.target.value })),
+            })
+            : null,
           h('select', {
             className: 'wb-input wb-select wb-select-wide',
             value: composer.projectId,
@@ -990,8 +1076,12 @@ window.__ModuleLoader__.load({
           h('button', {
             className: 'wb-btn wb-btn-primary',
             onClick: addTodo,
-            disabled: busy || !composer.title.trim(),
-          }, h(Icon, { name: 'plus', size: 14 }), '添加')))
+            title: composer.category === 'requirement' ? '需求需要工时和到期时间' : '添加待办',
+            disabled: busy || !composer.title.trim() || (composer.category === 'requirement' && (!(Number(composer.hours) > 0) || !composer.due)),
+          }, h(Icon, { name: 'plus', size: 14 }), '添加')),
+        composer.category === 'requirement' && (!(Number(composer.hours) > 0) || !composer.due)
+          ? h('p', { className: 'wb-compose-hint' }, '需求类待办需要同时填写工时和到期时间，填完才能保存。')
+          : null)
 
       const todoRow = todo => {
         const overdue = !todo.done && todo.due && todo.due < todayKey()
@@ -1027,7 +1117,12 @@ window.__ModuleLoader__.load({
           }, todo.title),
           todo.note ? h('p', { className: 'wb-todo-note' }, todo.note) : null,
           h('div', { className: 'wb-meta' },
+            h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
+              CATEGORY_SHORT[todo.category] || '维护'),
             h('span', { className: 'wb-chip wb-priority ' + (todo.priority || 'normal') }, '优先级 ' + (PRIORITY_LABEL[todo.priority] || '中')),
+            todo.category === 'requirement' && todo.hours > 0
+              ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
+              : null,
             todo.due ? h('span', { className: 'wb-chip' + (overdue ? ' danger' : '') },
               h(Icon, { name: 'calendar', size: 11 }), dueLabel(todo.due)) : null,
             project
@@ -1256,13 +1351,17 @@ window.__ModuleLoader__.load({
       .wb-textarea { resize: vertical; line-height: 1.55; }
       .wb-select { padding-right: 6px; }
       .wb-select-wide { max-width: 220px; }
+      .wb-select-cat { min-width: 92px; }
       .wb-date { width: 140px; }
+      .wb-hours { width: 96px; }
+      .wb-input.need { border-color: color-mix(in srgb, var(--wb-warn) 55%, transparent); background: color-mix(in srgb, var(--wb-warn) 6%, transparent); }
 
       .wb-composer { border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
       .wb-composer-title { border: 0; background: transparent; padding: 4px 6px; font-size: 14px; }
       .wb-composer-title:focus { box-shadow: none; }
       .wb-composer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .wb-composer-row .wb-btn { margin-left: auto; }
+      .wb-compose-hint { margin: -2px 2px 0; font-size: 11.5px; color: var(--wb-warn); }
 
       .wb-list-head { display: flex; align-items: center; gap: 10px; color: var(--wb-faint); font-size: 12px; }
       .wb-list { display: flex; flex-direction: column; gap: 8px; }
@@ -1302,6 +1401,11 @@ window.__ModuleLoader__.load({
       .wb-priority.high { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
       .wb-priority.normal { color: var(--wb-faint); }
       .wb-priority.low { color: var(--wb-faint); opacity: .85; }
+      /* 需求用主色、BUG 用告警红、日常维护保持中性，扫一眼就能分类。 */
+      .wb-cat.requirement { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 32%, transparent); background: var(--wb-accent-soft); }
+      .wb-cat.bug { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 32%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }
+      .wb-cat.maintenance { color: var(--wb-faint); }
+      .wb-hours-chip { color: var(--wb-ink); font-variant-numeric: tabular-nums; }
       .wb-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
       .wb-chip-x { border: 0; background: transparent; padding: 0; display: inline-flex; cursor: pointer; color: inherit; opacity: .7; }
       .wb-chip-x:hover { opacity: 1; }

@@ -41,12 +41,97 @@ test('新增待办会补齐默认值', async () => {
   assert.equal(state.todos.length, 1)
   const [todo] = state.todos
   assert.equal(todo.title, '写 README')
+  assert.equal(todo.category, 'maintenance')
+  assert.equal(todo.hours, 0)
   assert.equal(todo.priority, 'normal')
   assert.equal(todo.due, '')
   assert.equal(todo.done, false)
   assert.equal(todo.projectId, '')
   assert.ok(todo.id)
   assert.equal(state.stats.openTodos, 1)
+})
+
+test('需求类待办必须同时有工时和到期时间', async () => {
+  const { service } = await setup()
+  await assert.rejects(
+    () => service.createTodo({ title: '退货流程改造', category: 'requirement' }),
+    /工时/,
+  )
+  await assert.rejects(
+    () => service.createTodo({ title: '退货流程改造', category: 'requirement', hours: 8 }),
+    /到期时间/,
+  )
+  await assert.rejects(
+    () => service.createTodo({ title: '退货流程改造', category: 'requirement', hours: 0, due: '2026-12-20' }),
+    /工时/,
+  )
+  const state = await service.createTodo({
+    title: '退货流程改造',
+    category: 'requirement',
+    hours: 8,
+    due: '2026-12-20',
+  })
+  const todo = state.todos.find(item => item.title === '退货流程改造')
+  assert.equal(todo.category, 'requirement')
+  assert.equal(todo.hours, 8)
+  assert.equal(todo.due, '2026-12-20')
+})
+
+test('BUG 与日常维护不需要工时，工时也不会阻塞保存', async () => {
+  const { service } = await setup()
+  const state = await service.createTodo({ title: '线上 500 报错', category: 'bug' })
+  const todo = state.todos.find(item => item.title === '线上 500 报错')
+  assert.equal(todo.category, 'bug')
+  assert.equal(todo.hours, 0)
+})
+
+test('非法类型与非法工时被拒绝', async () => {
+  const { service } = await setup()
+  await assert.rejects(() => service.createTodo({ title: 'x', category: 'task' }), /类型/)
+  await assert.rejects(
+    () => service.createTodo({ title: 'x', category: 'requirement', hours: 'abc', due: '2026-12-20' }),
+    /工时/,
+  )
+  await assert.rejects(
+    () => service.createTodo({ title: 'x', category: 'requirement', hours: -2, due: '2026-12-20' }),
+    /工时/,
+  )
+})
+
+test('把已有待办改成需求时，缺工时或到期时间会被拒绝', async () => {
+  const { service } = await setup()
+  const todo = await addTodo(service, { title: '改造一下' })
+  await assert.rejects(
+    () => service.updateTodo({ id: todo.id, category: 'requirement' }),
+    /工时/,
+  )
+  await assert.rejects(
+    () => service.updateTodo({ id: todo.id, category: 'requirement', hours: 4 }),
+    /到期时间/,
+  )
+  const state = await service.updateTodo({
+    id: todo.id,
+    category: 'requirement',
+    hours: 4,
+    due: '2026-12-24',
+  })
+  const updated = state.todos.find(item => item.id === todo.id)
+  assert.equal(updated.category, 'requirement')
+  assert.equal(updated.hours, 4)
+})
+
+test('需求改回日常维护后不再被工时规则约束', async () => {
+  const { service } = await setup()
+  const todo = await addTodo(service, {
+    title: '先做需求',
+    category: 'requirement',
+    hours: 6,
+    due: '2026-12-30',
+  })
+  const state = await service.updateTodo({ id: todo.id, category: 'maintenance', due: '' })
+  const updated = state.todos.find(item => item.id === todo.id)
+  assert.equal(updated.category, 'maintenance')
+  assert.equal(updated.due, '')
 })
 
 test('标题为空时报错', async () => {
