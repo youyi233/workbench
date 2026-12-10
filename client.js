@@ -111,6 +111,11 @@ window.__ModuleLoader__.load({
       }, h('path', { d: ICONS[name] || ICONS.dot }))
     }
 
+    // 按钮在途时的转圈：不依赖图标库，纯 CSS 旋转。
+    function Spinner({ size = 12 }) {
+      return h('span', { className: 'wb-spin', style: { width: size + 'px', height: size + 'px' } })
+    }
+
     function SidebarIcon({ size = 18 }) {
       return h('span', { className: 'wb-side-icon' },
         h('svg', {
@@ -213,7 +218,7 @@ window.__ModuleLoader__.load({
         hint ? h('p', { className: 'wb-empty-hint' }, hint) : null)
     }
 
-    function TodoEditor({ draft, projects, onChange, onSave, onCancel }) {
+    function TodoEditor({ draft, projects, saving, onChange, onSave, onCancel }) {
       const set = patch => onChange({ ...draft, ...patch })
       const needSchedule = draft.category === 'requirement'
       const missing = needSchedule && (!(Number(draft.hours) > 0) || !draft.due)
@@ -291,13 +296,13 @@ window.__ModuleLoader__.load({
         h('div', { className: 'wb-editor-actions' },
           h('button', { className: 'wb-btn wb-btn-ghost', onClick: onCancel }, '取消'),
           h('button', {
-            className: 'wb-btn wb-btn-primary',
+            className: 'wb-btn wb-btn-primary' + (saving ? ' is-pending' : ''),
             onClick: onSave,
-            disabled: !draft.title.trim() || missing,
-          }, Icon({ name: 'check', size: 14 }), '保存')))
+            disabled: saving || !draft.title.trim() || missing,
+          }, saving ? h(Spinner, null) : Icon({ name: 'check', size: 14 }), saving ? '保存中…' : '保存')))
     }
 
-    function ProjectCard({ project, armed, onEdit, onDelete, onAddTodo }) {
+    function ProjectCard({ project, armed, busy, onEdit, onDelete, onAddTodo }) {
       const counts = project.counts || { total: 0, open: 0, done: 0 }
       const percent = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0
       const resources = project.resources || []
@@ -320,10 +325,13 @@ window.__ModuleLoader__.load({
             h('h3', { title: project.name }, project.name),
             h('span', { className: 'wb-pill ' + project.status }, STATUS_LABEL[project.status] || '进行中')),
           h('div', { className: 'wb-row-actions' },
-            h('button', { className: 'wb-icon-btn', title: '编辑项目', onClick: () => onEdit(project) }, Icon({ name: 'edit', size: 14 })),
+            h('button', {
+              className: 'wb-icon-btn', title: '编辑项目', disabled: busy, onClick: () => onEdit(project),
+            }, Icon({ name: 'edit', size: 14 })),
             h('button', {
               className: 'wb-icon-btn' + (armed ? ' danger' : ''),
               title: armed ? '再点一次确认删除' : '删除项目',
+              disabled: busy,
               onClick: () => onDelete(project),
             }, Icon({ name: armed ? 'alert' : 'trash', size: 14 })))),
         project.description ? h('p', { className: 'wb-project-desc' }, project.description) : null,
@@ -464,7 +472,7 @@ window.__ModuleLoader__.load({
             Icon({ name: 'check', size: 13 }), '存入清单')))
     }
 
-    function ProjectDialog({ dialog, workspaces, todos, onChange, onSave, onClose, onNotify }) {
+    function ProjectDialog({ dialog, workspaces, todos, saving, onChange, onSave, onClose, onNotify }) {
       const draft = dialog.draft
       const [pane, setPane] = useState(dialog.pane || 'info')
       const [manual, setManual] = useState('')
@@ -477,12 +485,13 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const onKey = event => {
           if (event.key !== 'Escape') return
+          if (saving) return
           if (resourceForm) setResourceForm(null)
           else onClose()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [onClose, resourceForm])
+      }, [onClose, resourceForm, saving])
 
       const set = patch => onChange({ ...draft, ...patch })
       const isSelected = path => selected.some(item => pathKey(item.path) === pathKey(path))
@@ -718,6 +727,7 @@ window.__ModuleLoader__.load({
       return h('div', {
         className: 'wb-overlay',
         onMouseDown: event => {
+          if (saving) return
           if (event.target === event.currentTarget) onClose()
         },
       },
@@ -729,12 +739,12 @@ window.__ModuleLoader__.load({
           paneBar,
           pane === 'info' ? infoPane : (pane === 'resources' ? resourcesPane : workspacesPane)),
         h('div', { className: 'wb-dialog-foot' },
-          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '取消'),
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose, disabled: saving }, '取消'),
           h('button', {
-            className: 'wb-btn wb-btn-primary',
+            className: 'wb-btn wb-btn-primary' + (saving ? ' is-pending' : ''),
             onClick: onSave,
-            disabled: !draft.name.trim(),
-          }, dialog.mode === 'edit' ? '保存' : '创建项目'))))
+            disabled: saving || !draft.name.trim(),
+          }, saving ? h(Spinner, null) : null, saving ? '保存中…' : dialog.mode === 'edit' ? '保存' : '创建项目'))))
     }
 
     function SettingsDialog({ settings, busy, onSave, onTest, onSync, onClose }) {
@@ -742,6 +752,8 @@ window.__ModuleLoader__.load({
       const [test, setTest] = useState(null)
       const [testing, setTesting] = useState(false)
       const [saving, setSaving] = useState(false)
+      const testingRef = useRef(false)
+      const savingRef = useRef(false)
       const git = draft.git
       const setGit = patch => setDraft(current => ({ ...current, git: { ...current.git, ...patch } }))
       const last = settings.lastSync
@@ -749,13 +761,15 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         const onKey = event => {
-          if (event.key === 'Escape') onClose()
+          if (event.key === 'Escape' && !saving && !testing) onClose()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [onClose])
+      }, [onClose, saving, testing])
 
       const runTest = async () => {
+        if (testingRef.current) return
+        testingRef.current = true
         setTesting(true)
         setTest(null)
         try {
@@ -764,15 +778,19 @@ window.__ModuleLoader__.load({
         } catch (error) {
           setTest({ ok: false, message: error.message })
         } finally {
+          testingRef.current = false
           setTesting(false)
         }
       }
 
       const save = async () => {
+        if (savingRef.current) return
+        savingRef.current = true
         setSaving(true)
         try {
           if (await onSave(draft)) onClose()
         } finally {
+          savingRef.current = false
           setSaving(false)
         }
       }
@@ -848,26 +866,30 @@ window.__ModuleLoader__.load({
 
       const foot = h('div', { className: 'wb-dialog-foot' },
         h('button', {
-          className: 'wb-btn wb-btn-ghost',
+          className: 'wb-btn wb-btn-ghost' + (testing ? ' is-pending' : ''),
           onClick: runTest,
-          disabled: busy || testing || !isGit,
+          disabled: busy || testing || saving || !isGit,
           title: isGit ? '检查 git 是否可用、远端是否能访问' : '本地模式不需要测试',
-        }, Icon({ name: 'settings', size: 13 }), testing ? '测试中' : '测试连接'),
+        }, testing ? h(Spinner, null) : Icon({ name: 'settings', size: 13 }), testing ? '测试中…' : '测试连接'),
         settings.mode === 'git'
-          ? h('button', { className: 'wb-btn wb-btn-ghost', onClick: onSync, disabled: busy },
-            Icon({ name: 'upload', size: 13 }), '立即同步')
+          ? h('button', {
+            className: 'wb-btn wb-btn-ghost' + (busy && !saving && !testing ? ' is-pending' : ''),
+            onClick: onSync,
+            disabled: busy || saving || testing,
+          }, busy && !saving && !testing ? h(Spinner, null) : Icon({ name: 'upload', size: 13 }), '立即同步')
           : null,
         h('span', { className: 'wb-stat-spacer' }),
-        h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '取消'),
+        h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose, disabled: saving || testing }, '取消'),
         h('button', {
-          className: 'wb-btn wb-btn-primary',
+          className: 'wb-btn wb-btn-primary' + (saving ? ' is-pending' : ''),
           onClick: save,
-          disabled: busy || saving,
-        }, saving ? '保存中' : '保存'))
+          disabled: busy || saving || testing,
+        }, saving ? h(Spinner, null) : null, saving ? '保存中…' : '保存'))
 
       return h('div', {
         className: 'wb-overlay',
         onMouseDown: event => {
+          if (saving) return
           if (event.target === event.currentTarget) onClose()
         },
       },
@@ -900,9 +922,13 @@ window.__ModuleLoader__.load({
       const [dialog, setDialog] = useState(null)
       const [settingsOpen, setSettingsOpen] = useState(false)
       const [armed, setArmed] = useState('')
+      const [pending, setPending] = useState('')
       const [toast, setToast] = useState(null)
       const titleRef = useRef(null)
       const toastTimer = useRef(0)
+      // setState 是异步的，连点两次时第二次点击拿到的 busy 还是 false。
+      // 写操作靠这个 ref 做同步单飞：前一个没结束时，后面的点击直接丢弃。
+      const pendingRef = useRef('')
 
       const flash = useCallback((text, tone = 'ok') => {
         setToast({ text, tone })
@@ -933,6 +959,9 @@ window.__ModuleLoader__.load({
       }, [load])
 
       const act = useCallback(async (path, body, okText) => {
+        if (pendingRef.current) return null
+        pendingRef.current = path
+        setPending(path)
         setBusy(true)
         try {
           const data = await api(path, body)
@@ -950,6 +979,8 @@ window.__ModuleLoader__.load({
           flash(actionError.message, 'error')
           return null
         } finally {
+          pendingRef.current = ''
+          setPending('')
           setBusy(false)
         }
       }, [flash])
@@ -1149,6 +1180,9 @@ window.__ModuleLoader__.load({
       const sync = state?.sync ?? null
 
       const saveSettings = async draft => {
+        if (pendingRef.current) return false
+        pendingRef.current = 'settings'
+        setPending('settings')
         setBusy(true)
         try {
           const data = await api('/settings/save', draft)
@@ -1170,6 +1204,8 @@ window.__ModuleLoader__.load({
           flash(saveError.message, 'error')
           return false
         } finally {
+          pendingRef.current = ''
+          setPending('')
           setBusy(false)
         }
       }
@@ -1177,6 +1213,9 @@ window.__ModuleLoader__.load({
       const testGit = draft => api('/settings/test', draft)
 
       const syncNow = async () => {
+        if (pendingRef.current) return null
+        pendingRef.current = 'sync'
+        setPending('sync')
         setBusy(true)
         try {
           const data = await api('/sync', {})
@@ -1190,6 +1229,8 @@ window.__ModuleLoader__.load({
           flash(syncError.message, 'error')
           return null
         } finally {
+          pendingRef.current = ''
+          setPending('')
           setBusy(false)
         }
       }
@@ -1289,11 +1330,11 @@ window.__ModuleLoader__.load({
           h('option', { value: '' }, '不关联项目'),
           projects.map(project => h('option', { key: project.id, value: project.id }, project.name))),
           h('button', {
-            className: 'wb-btn wb-btn-primary',
+            className: 'wb-btn wb-btn-primary' + (pending === '/todo/create' ? ' is-pending' : ''),
             onClick: addTodo,
             title: composer.category === 'requirement' ? '需求需要工时和到期时间' : '添加待办',
             disabled: busy || !composer.title.trim() || (composer.category === 'requirement' && (!(Number(composer.hours) > 0) || !composer.due)),
-          }, h(Icon, { name: 'plus', size: 14 }), '添加')),
+          }, pending === '/todo/create' ? h(Spinner, null) : h(Icon, { name: 'plus', size: 14 }), pending === '/todo/create' ? '添加中…' : '添加')),
         composer.category === 'requirement' && (!(Number(composer.hours) > 0) || !composer.due)
           ? h('p', { className: 'wb-compose-hint' }, '需求类待办需要同时填写工时和到期时间，填完才能保存。')
           : null)
@@ -1308,6 +1349,7 @@ window.__ModuleLoader__.load({
             h(TodoEditor, {
               draft: editor.draft,
               projects,
+              saving: pending === '/todo/update',
               onChange: draft => setEditor({ id: todo.id, draft }),
               onSave: saveEdit,
               onCancel: () => setEditor(null),
@@ -1322,6 +1364,7 @@ window.__ModuleLoader__.load({
           className: 'wb-check' + (todo.done ? ' on' : ''),
           title: todo.done ? '标为未完成' : '标为已完成',
           'aria-label': todo.done ? '标为未完成' : '标为已完成',
+          disabled: busy,
           onClick: () => toggleTodo(todo),
         }, todo.done ? h(Icon, { name: 'check', size: 12 }) : null),
         h('div', { className: 'wb-todo-main' },
@@ -1350,6 +1393,7 @@ window.__ModuleLoader__.load({
           h('button', {
             className: 'wb-icon-btn' + (armedRow ? ' danger' : ''),
             title: armedRow ? '再点一次确认删除' : '删除',
+            disabled: busy,
             onClick: () => requestDelete('todo', todo.id),
           }, h(Icon, { name: armedRow ? 'alert' : 'trash', size: 14 }))))
       }
@@ -1372,6 +1416,7 @@ window.__ModuleLoader__.load({
           key: project.id,
           project,
           armed: armed === 'project:' + project.id,
+          busy,
           onEdit: (item, pane) => openEditProject(item, pane),
           onDelete: item => requestDelete('project', item.id),
           onAddTodo: addTodoForProject,
@@ -1394,8 +1439,11 @@ window.__ModuleLoader__.load({
             h('h1', null, '工作台'),
             h('p', { className: 'wb-sub' }, subtitle)),
           h('div', { className: 'wb-head-actions' },
-            h('button', { className: 'wb-btn wb-btn-primary', onClick: openCreateProject },
-              h(Icon, { name: 'plus', size: 14 }), '新建项目'))),
+            h('button', {
+              className: 'wb-btn wb-btn-primary',
+              onClick: openCreateProject,
+              disabled: Boolean(dialog) || Boolean(settingsOpen) || busy,
+            }, h(Icon, { name: 'plus', size: 14 }), '新建项目'))),
 
         statsStrip,
         error ? h('div', { className: 'wb-banner' }, h(Icon, { name: 'alert', size: 14 }), h('span', null, error),
@@ -1452,6 +1500,7 @@ window.__ModuleLoader__.load({
           dialog,
           workspaces,
           todos,
+          saving: pending === '/project/create' || pending === '/project/update',
           onChange: draft => setDialog({ ...dialog, draft }),
           onSave: saveProject,
           onClose: () => setDialog(null),
@@ -1557,6 +1606,16 @@ window.__ModuleLoader__.load({
       }
       .wb-btn:hover { border-color: var(--wb-line-strong); }
       .wb-btn:disabled { opacity: .5; cursor: not-allowed; }
+      .wb-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+      .wb-check:disabled { opacity: .55; cursor: progress; }
+      .wb-btn.is-pending { cursor: progress; }
+      .wb-spin {
+        display: inline-block; flex: none; border-radius: 50%;
+        border: 1.6px solid currentColor; border-right-color: transparent;
+        animation: wb-rotate .7s linear infinite;
+      }
+      @keyframes wb-rotate { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .wb-spin { animation-duration: 2s; } }
       .wb-btn-primary { background: var(--wb-accent); border-color: var(--wb-accent); color: #fff; }
       .wb-btn-primary:hover { filter: brightness(1.05); border-color: var(--wb-accent); }
       .wb-btn-ghost { background: transparent; }

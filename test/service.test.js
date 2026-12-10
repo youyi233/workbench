@@ -16,7 +16,12 @@ async function setup(options = {}) {
   const ctx = {
     get: name => (name === 'workspaceRegistry' ? { list: () => workspaces } : undefined),
   }
-  const service = createWorkbenchService({ ctx, options: { filePath: dataFile } })
+  const service = createWorkbenchService({
+    ctx,
+    // settingsPath 必须隔离：否则会读到本机真实的 ~/.dsh-workbench/config.json，
+    // 一旦用户切到 git 模式，测试就会读到真实仓库里的数据。
+    options: { filePath: dataFile, settingsPath: join(workDir, 'config.json') },
+  })
   return { service, workDir, workspaceDir, workspaces, dataFile }
 }
 
@@ -263,7 +268,7 @@ test('数据写盘后新实例能读回', async () => {
   const { service, workDir, workspaces } = await setup()
   await service.createTodo({ title: '持久化' })
   const ctx = { get: name => (name === 'workspaceRegistry' ? { list: () => workspaces } : undefined) }
-  const reopened = createWorkbenchService({ ctx, options: { filePath: join(workDir, 'data.json') } })
+  const reopened = createWorkbenchService({ ctx, options: { filePath: join(workDir, 'data.json'), settingsPath: join(workDir, 'config.json') } })
   const view = await reopened.view()
   assert.equal(view.todos.length, 1)
   assert.equal(view.todos[0].title, '持久化')
@@ -356,7 +361,7 @@ test('项目档案写入后新实例能读回', async () => {
     resources: [{ kind: 'server', name: '跳板机', address: '10.0.0.9', secret: 'keep-me' }],
   })
   const ctx = { get: name => (name === 'workspaceRegistry' ? { list: () => workspaces } : undefined) }
-  const reopened = createWorkbenchService({ ctx, options: { filePath: join(workDir, 'data.json') } })
+  const reopened = createWorkbenchService({ ctx, options: { filePath: join(workDir, 'data.json'), settingsPath: join(workDir, 'config.json') } })
   const view = await reopened.view()
   assert.equal(view.projects[0].manager, '李雷')
   assert.equal(view.projects[0].amount, 88.5)
@@ -367,7 +372,7 @@ test('工作区注册表不可用时仍能读写待办', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-workbench-nows-'))
   const service = createWorkbenchService({
     ctx: { get: () => undefined },
-    options: { filePath: join(dir, 'data.json') },
+    options: { filePath: join(dir, 'data.json'), settingsPath: join(dir, 'config.json') },
   })
   const state = await service.createTodo({ title: '没有工作区也能用' })
   assert.equal(state.todos.length, 1)
