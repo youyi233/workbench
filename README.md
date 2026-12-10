@@ -195,11 +195,13 @@ npm test        # 只跑单元测试
 
 ## 版本记录
 
-- 当前版本：**1.0.0**（首个可用版本）
-- 详细说明：[`docs/releases/1.0.0.md`](docs/releases/1.0.0.md)
+- 当前版本：**1.0.1**
+- 详细说明：
+  - [`docs/releases/1.0.1.md`](docs/releases/1.0.1.md) — 修复主按钮文字与背景同色
+  - [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md) — 首个可用版本
 - 完整变更：[`CHANGELOG.md`](CHANGELOG.md)
 
-## 已知限制（1.0.0）
+## 已知限制（1.0.1）
 
 - 待办和项目只在本机，没有云同步和多端同步。
 - 没有到期提醒推送，只有在面板里标色。

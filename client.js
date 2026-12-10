@@ -831,7 +831,10 @@ window.__ModuleLoader__.load({
         font-size: 13px;
         line-height: 1.5;
       }
-      .wb-root button { font: inherit; color: inherit; }
+      /* :where() keeps this reset at the lowest specificity, otherwise it would
+         beat .wb-btn-primary / .wb-tab / .wb-check and paint their text and
+         icons with the inherited colour (white label on a dark button). */
+      :where(.wb-root) button { font: inherit; color: inherit; }
       .wb-side-icon { display: inline-flex; align-items: center; justify-content: center; }
 
       .wb-head { display: flex; align-items: flex-start; gap: 16px; padding: 18px 22px 14px; }
