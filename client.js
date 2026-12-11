@@ -39,6 +39,7 @@ window.__ModuleLoader__.load({
       upload: 'M12 16V4M8 8l4-4 4 4M4 20h16',
       drive: 'M4 4h16v16H4zM9 4v16',
       chevron: 'M9 6l6 6-6 6',
+      external: 'M14 4h6v6M20 4l-9.5 9.5M18 14v5.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19.5v-11A1.5 1.5 0 0 1 5.5 7H11',
       chart: 'M4 19V11M10 19V5M16 19v-5M20 19H3',
     }
 
@@ -96,6 +97,19 @@ window.__ModuleLoader__.load({
     function kickoffLabel(value) {
       if (!value) return ''
       return String(value).replace(/-/g, '/') + ' 立项'
+    }
+
+    // 立项邮件这一栏可能填的是链接、裸邮箱，也可能只是一句备注。
+    // 只有明确能落到浏览器或邮件客户端的才做成可点，其余保持纯文本，
+    // 免得点了一下什么都不发生、让人以为坏了。
+    function openableUrl(value) {
+      const text = String(value || '').trim()
+      if (!text || /\s/.test(text)) return ''
+      if (/^(https?|mailto):/i.test(text)) return text
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return 'mailto:' + text
+      if (/^www\./i.test(text)) return 'https://' + text
+      if (/^[\w-]+(\.[\w-]+)+(\/|$)/.test(text)) return 'https://' + text
+      return ''
     }
 
     function Icon({ name, size = 16, className = '' }) {
@@ -314,7 +328,7 @@ window.__ModuleLoader__.load({
           }, saving ? h(Spinner, null) : Icon({ name: 'check', size: 14 }), saving ? '保存中…' : '保存')))
     }
 
-    function ProjectCard({ project, armed, busy, onEdit, onDelete, onAddTodo, onOpenTodos }) {
+    function ProjectCard({ project, armed, busy, onEdit, onDelete, onAddTodo, onOpenTodos, onCopyName, onOpenLink }) {
       const counts = project.counts || { total: 0, open: 0, done: 0 }
       const percent = counts.total > 0 ? Math.round((counts.done / counts.total) * 100) : 0
       const resources = project.resources || []
@@ -324,7 +338,9 @@ window.__ModuleLoader__.load({
         project.code ? { key: 'code', icon: 'tag', text: project.code } : null,
         project.amount ? { key: 'amount', icon: 'coin', text: formatAmount(project.amount) } : null,
         project.kickoff ? { key: 'kickoff', icon: 'calendar', text: kickoffLabel(project.kickoff) } : null,
-        project.kickoffMail ? { key: 'mail', icon: 'mail', text: project.kickoffMail } : null,
+        project.kickoffMail
+          ? { key: 'mail', icon: 'mail', text: project.kickoffMail, href: openableUrl(project.kickoffMail) }
+          : null,
       ].filter(Boolean)
 
       const kindCounts = RESOURCE_KINDS
@@ -334,7 +350,13 @@ window.__ModuleLoader__.load({
       return h('article', { className: 'wb-project status-' + (project.status || 'active') },
         h('div', { className: 'wb-project-head' },
           h('div', { className: 'wb-project-title' },
-            h('h3', { title: project.name }, project.name),
+            h('button', {
+              className: 'wb-project-name',
+              title: '点击复制项目名称：' + project.name,
+              onClick: () => onCopyName(project.name),
+            },
+            h('span', { className: 'wb-project-name-text' }, project.name),
+            h(Icon, { name: 'copy', size: 11, className: 'wb-project-copy' })),
             h('span', { className: 'wb-pill ' + project.status }, STATUS_LABEL[project.status] || '进行中')),
           h('div', { className: 'wb-row-actions' },
             h('button', {
@@ -348,11 +370,21 @@ window.__ModuleLoader__.load({
             }, Icon({ name: armed ? 'alert' : 'trash', size: 14 })))),
         project.description ? h('p', { className: 'wb-project-desc' }, project.description) : null,
         facts.length > 0
-          ? h('div', { className: 'wb-facts' }, facts.map(fact => h('span', {
-            key: fact.key,
-            className: 'wb-fact',
-            title: fact.text,
-          }, h(Icon, { name: fact.icon, size: 11 }), h('span', { className: 'wb-fact-text' }, fact.text))))
+          ? h('div', { className: 'wb-facts' }, facts.map(fact => (fact.href
+            ? h('button', {
+              key: fact.key,
+              className: 'wb-fact wb-fact-action',
+              title: '在浏览器打开：' + fact.text,
+              onClick: () => onOpenLink(fact.href),
+            },
+            h(Icon, { name: fact.icon, size: 11 }),
+            h('span', { className: 'wb-fact-text' }, fact.text),
+            h(Icon, { name: 'external', size: 10, className: 'wb-fact-go' }))
+            : h('span', {
+              key: fact.key,
+              className: 'wb-fact',
+              title: fact.text,
+            }, h(Icon, { name: fact.icon, size: 11 }), h('span', { className: 'wb-fact-text' }, fact.text)))))
           : null,
         kindCounts.length > 0
           ? h('button', {
@@ -1268,6 +1300,46 @@ window.__ModuleLoader__.load({
         setTab('todos')
       }
 
+      // 项目名点一下就复制：名字通常要贴到邮件、文档、聊天里，比点进编辑框选省事。
+      const copyProjectName = useCallback(async value => {
+        const text = String(value || '')
+        if (!text) return
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text)
+          } else {
+            // 非安全上下文里没有 clipboard API，退回到 execCommand。
+            const holder = document.createElement('textarea')
+            holder.value = text
+            holder.setAttribute('readonly', '')
+            holder.style.position = 'fixed'
+            holder.style.opacity = '0'
+            document.body.appendChild(holder)
+            holder.select()
+            const ok = document.execCommand('copy')
+            holder.remove()
+            if (!ok) throw new Error('execCommand failed')
+          }
+          flash('已复制项目名称')
+        } catch {
+          flash('复制失败，请手动选中复制', 'warn')
+        }
+      }, [flash])
+
+      // 立项邮件交给系统默认浏览器/邮件客户端，由后端起进程打开。
+      const openExternal = useCallback(async target => {
+        if (!target) {
+          flash('这条立项邮件不是链接，无法打开', 'warn')
+          return
+        }
+        try {
+          await api('/open', { url: target })
+          flash('已在浏览器打开')
+        } catch (error) {
+          flash(error.message || '打开失败', 'warn')
+        }
+      }, [flash])
+
       const settings = state?.settings ?? null
       const sync = state?.sync ?? null
 
@@ -1670,6 +1742,8 @@ window.__ModuleLoader__.load({
           onDelete: item => requestDelete('project', item.id),
           onAddTodo: addTodoForProject,
           onOpenTodos: openProjectTodos,
+          onCopyName: copyProjectName,
+          onOpenLink: openExternal,
         })))
 
       const tabButton = (id, label, count) => h('button', {
@@ -2111,8 +2185,20 @@ window.__ModuleLoader__.load({
       .wb-project.status-done::before { background: linear-gradient(90deg, color-mix(in srgb, var(--wb-ink) 30%, transparent), transparent); }
       .wb-project:hover { border-color: var(--wb-line-strong); }
       .wb-project-head { display: flex; align-items: flex-start; gap: 8px; }
-      .wb-project-title { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .wb-project-title h3 { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+      .wb-project-title { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      /* 项目名要能换行显示全：长中文名靠 ellipsis 截断等于看不到全称，也搜不到。 */
+      .wb-project-name {
+        display: inline-flex; align-items: flex-start; gap: 4px;
+        margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent;
+        font: inherit; font-size: 14px; font-weight: 600; line-height: 1.4;
+        color: var(--wb-ink); text-align: left; cursor: pointer;
+        min-width: 0; max-width: 100%;
+      }
+      .wb-project-name-text { min-width: 0; overflow-wrap: anywhere; word-break: break-word; white-space: normal; }
+      .wb-project-name:hover { color: var(--wb-accent); }
+      .wb-project-copy { flex: none; margin-top: 4px; opacity: 0; transition: opacity .15s ease; }
+      .wb-project:hover .wb-project-copy, .wb-project-name:focus-visible .wb-project-copy { opacity: .7; }
+      .wb-project-name:hover .wb-project-copy { opacity: 1; }
       .wb-pill { font-size: 10.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--wb-line); color: var(--wb-faint); background: var(--wb-sunken); }
       .wb-pill.active { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 9%, transparent); }
       .wb-pill.paused { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 32%, transparent); background: color-mix(in srgb, var(--wb-warn) 9%, transparent); }
@@ -2148,6 +2234,15 @@ window.__ModuleLoader__.load({
       .wb-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
       .wb-fact { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: 11.5px; color: var(--wb-faint); }
       .wb-fact-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* 立项邮件是可点入口，形状还是标签，别做成大按钮抢视线。 */
+      .wb-fact-action {
+        border: 0; background: transparent; padding: 0; border-radius: 4px;
+        font: inherit; font-size: 11.5px; color: var(--wb-faint);
+        text-align: left; cursor: pointer;
+      }
+      .wb-fact-action:hover { color: var(--wb-accent); }
+      .wb-fact-action:hover .wb-fact-text { text-decoration: underline; }
+      .wb-fact-go { flex: none; opacity: .55; }
       .wb-res-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; }
       .wb-chip-res { cursor: pointer; }
       .wb-chip-res b { margin-left: 2px; font-weight: 600; color: var(--wb-ink); }

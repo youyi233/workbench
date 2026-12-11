@@ -1,3 +1,4 @@
+import { openTarget } from './lib/open.js'
 import { createWorkbenchService } from './lib/service.js'
 import { WorkbenchError } from './lib/util.js'
 
@@ -218,7 +219,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.8.0',
+    version: '1.9.0',
     dataPath: service.dataPath,
   }))
 
@@ -241,6 +242,12 @@ export function apply(ctx, config = {}) {
   route('/workspaces', 'GET', async () => json({
     workspaces: await service.listWorkspaces(),
   }))
+
+  // 立项邮件、系统地址点一下就交给系统默认浏览器，省得手动复制粘贴。
+  route('/open', 'POST', async request => {
+    const body = await readJson(request)
+    return json({ ok: true, target: openTarget(body.url) })
+  })
 
   route('/todo/create', 'POST', async request => {
     const body = await readJson(request)
