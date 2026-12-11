@@ -86,8 +86,10 @@ function installTools(ctx, service) {
             'addtag',
             'updatetag',
             'removetag',
+            'weeklyreport',
+            'updatetemplate',
           ],
-          description: 'state: 读取全部待办、项目和标签；workspaces: 列出可关联的 DSH 工作区；addtodo: 新增待办；updatetodo: 更新待办；donetodo: 勾选完成/取消完成；removetodo: 删除待办；addproject: 新增项目；updateproject: 更新项目；removeproject: 删除项目；addtag: 新增标签；updatetag: 重命名/改色；removetag: 删除标签（同时从待办上摘掉）。',
+          description: 'state: 读取全部待办、项目和标签；workspaces: 列出可关联的 DSH 工作区；addtodo: 新增待办；updatetodo: 更新待办；donetodo: 勾选完成/取消完成；removetodo: 删除待办；addproject: 新增项目；updateproject: 更新项目；removeproject: 删除项目；addtag: 新增标签；updatetag: 重命名/改色；removetag: 删除标签（同时从待办上摘掉）；weeklyreport: 按周报模板生成 Markdown 周报（不落盘）；updatetemplate: 修改或恢复默认周报模板。',
         },
         id: { type: 'string', description: '待办、项目或标签的 ID。' },
         title: { type: 'string', description: '待办标题。' },
@@ -134,6 +136,18 @@ function installTools(ctx, service) {
           items: { type: 'object', additionalProperties: true },
           description: '项目的数据库/服务器/系统地址/账号，每项 {kind, name, address?, account?, secret?, note?}。'
             + 'kind 取 db、server、url、account；传入时会整体替换原有清单，不传则保持不变。',
+        },
+        weekOffset: {
+          type: 'number',
+          description: '周报的周次偏移：0 本周（默认），-1 上一周，1 下一周，范围 -52~52。',
+        },
+        template: {
+          type: 'string',
+          description: '周报模板全文，用 {{变量}} 占位，变量清单见 state 返回的 report.variables。',
+        },
+        resetTemplate: {
+          type: 'boolean',
+          description: 'updatetemplate 时置 true 表示恢复默认模板，可忽略 template。',
         },
       },
     },
@@ -217,6 +231,13 @@ function installTools(ctx, service) {
           }))
         case 'removeproject':
           return service.removeProject({ id: args.id })
+        case 'weeklyreport':
+          return service.previewReport({ weekOffset: args.weekOffset })
+        case 'updatetemplate':
+          return service.saveTemplate(provided({
+            body: args.template,
+            reset: args.resetTemplate === true ? true : undefined,
+          }))
         default:
           throw new WorkbenchError(`未知操作：${args.action}`, 'UNKNOWN_ACTION')
       }
@@ -250,7 +271,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.10.0',
+    version: '1.11.0',
     dataPath: service.dataPath,
   }))
 
@@ -323,6 +344,22 @@ export function apply(ctx, config = {}) {
   route('/project/remove', 'POST', async request => {
     const body = await readJson(request)
     return json(await service.removeProject(body))
+  })
+
+  // 周报导出：preview 只渲染，export 顺手在数据目录下留一份 .md。
+  route('/report/preview', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.previewReport(body))
+  })
+
+  route('/report/export', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.exportReport(body))
+  })
+
+  route('/report/template', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.saveTemplate(body))
   })
 
   if (typeof ctx.inject === 'function') {

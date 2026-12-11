@@ -1131,6 +1131,232 @@ window.__ModuleLoader__.load({
           h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '关闭'))))
     }
 
+    // 周报导出和模板维护共用一个弹窗：「改了模板想马上看效果」是最顺手的动作。
+    // 模板语法只有 {{变量}} 一种，多行内容（表格/清单）全由后端生成。
+    function ReportDialog({ report, onClose, onNotify, onState }) {
+      const variables = useMemo(() => (report && Array.isArray(report.variables) ? report.variables : []), [report])
+      const totalVars = variables.reduce((total, group) => total + group.items.length, 0)
+      const [weekOffset, setWeekOffset] = useState(0)
+      const [plan, setPlan] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [busy, setBusy] = useState('')
+      const [mode, setMode] = useState('preview')
+      const [draft, setDraft] = useState((report && report.template) || '')
+      const [savedPath, setSavedPath] = useState('')
+      const [showVars, setShowVars] = useState(true)
+      const areaRef = useRef(null)
+      // 连点「上一周」时，早发的请求可能后回来，别让它盖掉新的那份。
+      const ticketRef = useRef(0)
+
+      const loadPlan = useCallback(async offset => {
+        const ticket = ticketRef.current + 1
+        ticketRef.current = ticket
+        setLoading(true)
+        setSavedPath('')
+        try {
+          const data = await api('/report/preview', { weekOffset: offset })
+          if (ticket === ticketRef.current) setPlan(data)
+        } catch (error) {
+          if (ticket === ticketRef.current) onNotify(error.message || '生成周报失败', 'error')
+        } finally {
+          if (ticket === ticketRef.current) setLoading(false)
+        }
+      }, [onNotify])
+
+      useEffect(() => { loadPlan(weekOffset) }, [weekOffset, loadPlan])
+
+      const copyReport = async () => {
+        if (!plan) return
+        try {
+          await navigator.clipboard.writeText(plan.markdown)
+          onNotify('已复制周报 Markdown')
+        } catch {
+          onNotify('复制失败，请在预览里手动选中', 'warn')
+        }
+      }
+
+      const exportFile = async () => {
+        if (!plan || busy) return
+        setBusy('export')
+        try {
+          const data = await api('/report/export', { weekOffset })
+          setSavedPath(data.path)
+          onNotify('已保存到 ' + data.path)
+          if (data.sync) onState(current => ({ ...current, sync: data.sync }))
+        } catch (error) {
+          onNotify(error.message || '导出失败', 'error')
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const saveTemplate = async reset => {
+        if (busy) return
+        setBusy(reset ? 'reset' : 'save')
+        try {
+          const data = await api('/report/template', reset ? { reset: true } : { body: draft })
+          setDraft(data.template)
+          onState(() => data)
+          onNotify(reset ? '已恢复默认模板' : '模板已保存')
+          setMode('preview')
+          loadPlan(weekOffset)
+        } catch (error) {
+          onNotify(error.message || '保存模板失败', 'error')
+        } finally {
+          setBusy('')
+        }
+      }
+
+      // 点参数插到光标处，而不是一律追加到末尾：改中间某个位置时不用再手动搬。
+      const insertVar = key => {
+        const token = '{{' + key + '}}'
+        const area = areaRef.current
+        if (!area) {
+          setDraft(current => current + token)
+          return
+        }
+        const start = typeof area.selectionStart === 'number' ? area.selectionStart : draft.length
+        const end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start
+        setDraft(draft.slice(0, start) + token + draft.slice(end))
+        window.setTimeout(() => {
+          area.focus()
+          try {
+            area.setSelectionRange(start + token.length, start + token.length)
+          } catch {
+            // 少数环境不支持 selectionRange，插进去就够了。
+          }
+        }, 0)
+      }
+
+      const weekBar = h('div', { className: 'wb-report-bar' },
+        h('div', { className: 'wb-report-nav' },
+          h('button', {
+            className: 'wb-icon-btn',
+            title: '上一周',
+            onClick: () => setWeekOffset(value => value - 1),
+          }, h(Icon, { name: 'chevron', size: 13, className: 'wb-flip' })),
+          h('span', { className: 'wb-report-week' },
+            plan ? plan.week.label : '—',
+            h('em', null, plan ? '第 ' + plan.week.weekNumber + ' 周' : '')),
+          h('button', {
+            className: 'wb-icon-btn',
+            title: '下一周',
+            onClick: () => setWeekOffset(value => value + 1),
+          }, h(Icon, { name: 'chevron', size: 13 }))),
+        weekOffset !== 0
+          ? h('button', { className: 'wb-btn wb-btn-ghost', onClick: () => setWeekOffset(0) }, '回到本周')
+          : null,
+        h('span', { className: 'wb-stat-spacer' }),
+        h('div', { className: 'wb-seg' },
+          h('button', {
+            className: 'wb-seg-item' + (mode === 'preview' ? ' on' : ''),
+            onClick: () => setMode('preview'),
+          }, '预览'),
+          h('button', {
+            className: 'wb-seg-item' + (mode === 'template' ? ' on' : ''),
+            onClick: () => setMode('template'),
+          }, '模板')))
+
+      const summaryBar = h('div', { className: 'wb-report-sum' },
+        h('span', { className: 'wb-chip wb-cat requirement' }, '本周完成 ' + (plan ? plan.summary.done : 0) + ' 条'),
+        plan && plan.summary.doneHours > 0
+          ? h('span', { className: 'wb-chip wb-hours-chip' }, plan.summary.doneHours + 'h')
+          : null,
+        h('span', { className: 'wb-chip' }, '未完成 ' + (plan ? plan.summary.open : 0) + ' 条'),
+        plan && plan.summary.overdue > 0
+          ? h('span', { className: 'wb-chip danger' }, '逾期 ' + plan.summary.overdue + ' 条')
+          : null,
+        plan && plan.unknown.length > 0
+          ? h('span', { className: 'wb-chip danger', title: '模板里这些变量后端不认识，会原样留在报告里' },
+            '未知变量 ' + plan.unknown.join('、'))
+          : null)
+
+      const previewPane = h('div', { className: 'wb-report-pane' },
+        summaryBar,
+        loading && !plan
+          ? h('div', { className: 'wb-report-loading' }, h(Spinner, { size: 14 }), '正在生成…')
+          : h('pre', { className: 'wb-report-preview' }, plan ? plan.markdown : ''),
+        h('p', { className: 'wb-hint' },
+          '导出会写到 ' + ((report && report.filesDir) || '数据目录下的 reports') + '，文件名按周固定，重复导出覆盖当周那份。'))
+
+      const templatePane = h('div', { className: 'wb-report-pane' },
+        h('p', { className: 'wb-hint' },
+          '模板里写 {{变量名}}，导出时替换成真实内容。下面列出的参数点一下就会插到光标处；写错的变量会原样留下，预览上方会提示。'),
+        h('textarea', {
+          className: 'wb-input wb-report-textarea',
+          ref: areaRef,
+          value: draft,
+          rows: 12,
+          spellCheck: false,
+          onChange: event => setDraft(event.target.value),
+        }),
+        h('div', { className: 'wb-report-tpl-bar' },
+          h('span', { className: 'wb-hint' }, draft.length + ' / 20000 字符'),
+          h('span', { className: 'wb-stat-spacer' }),
+          h('button', {
+            className: 'wb-btn wb-btn-ghost',
+            disabled: Boolean(busy),
+            onClick: () => saveTemplate(true),
+          }, busy === 'reset' ? h(Spinner, null) : null, '恢复默认'),
+          h('button', {
+            className: 'wb-btn wb-btn-primary' + (busy === 'save' ? ' is-pending' : ''),
+            disabled: Boolean(busy),
+            onClick: () => saveTemplate(false),
+          }, busy === 'save' ? h(Spinner, null) : h(Icon, { name: 'check', size: 13 }), '保存模板')),
+        h('div', { className: 'wb-vars' },
+          h('button', {
+            className: 'wb-vars-head',
+            onClick: () => setShowVars(value => !value),
+          },
+          h(Icon, { name: 'chevron', size: 11, className: showVars ? 'wb-vars-open' : '' }),
+          '可用参数 ' + totalVars + ' 个 · 点一下插入到光标处'),
+          showVars
+            ? h('div', { className: 'wb-vars-body' }, variables.map((group, index) => h('div', {
+              key: group.group || 'group-' + index,
+              className: 'wb-vars-group',
+            },
+              h('div', { className: 'wb-vars-title' }, group.group),
+              group.items.map(item => h('button', {
+                key: item.key,
+                className: 'wb-var-row',
+                title: item.desc,
+                onClick: () => insertVar(item.key),
+              },
+              h('code', null, '{{' + item.key + '}}'),
+              h('span', { className: 'wb-var-desc' }, item.desc),
+              item.sample ? h('span', { className: 'wb-var-sample' }, '例 ' + item.sample) : null)))))
+            : null))
+
+      return h('div', {
+        className: 'wb-overlay',
+        onMouseDown: event => {
+          if (event.target === event.currentTarget) onClose()
+        },
+      },
+      h('div', { className: 'wb-dialog wb-dialog-wide', role: 'dialog', 'aria-modal': true },
+        h('div', { className: 'wb-dialog-head' },
+          h('h2', null, '导出周计划'),
+          h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
+        h('div', { className: 'wb-dialog-body' },
+          mode === 'template' ? null : weekBar,
+          mode === 'template' ? templatePane : previewPane),
+        mode === 'template'
+          ? h('div', { className: 'wb-dialog-foot' },
+            h('span', { className: 'wb-hint' }, '保存后立即按新模板生成'),
+            h('span', { className: 'wb-stat-spacer' }),
+            h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '关闭'))
+          : h('div', { className: 'wb-dialog-foot' },
+            savedPath ? h('span', { className: 'wb-report-path', title: savedPath }, '已保存：' + savedPath) : null,
+            h('span', { className: 'wb-stat-spacer' }),
+            h('button', { className: 'wb-btn wb-btn-ghost', disabled: !plan || Boolean(busy), onClick: copyReport },
+              Icon({ name: 'copy', size: 13 }), '复制 Markdown'),
+            h('button', {
+              className: 'wb-btn wb-btn-primary' + (busy === 'export' ? ' is-pending' : ''),
+              disabled: !plan || Boolean(busy),
+              onClick: exportFile,
+            }, busy === 'export' ? h(Spinner, null) : h(Icon, { name: 'drive', size: 13 }), '保存到文件'))))
+    }
+
     function Panel() {
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
@@ -1152,6 +1378,7 @@ window.__ModuleLoader__.load({
       const [editor, setEditor] = useState(null)
       const [dialog, setDialog] = useState(null)
       const [settingsOpen, setSettingsOpen] = useState(false)
+      const [reportOpen, setReportOpen] = useState(false)
       const [armed, setArmed] = useState('')
       const [pending, setPending] = useState('')
       const [toast, setToast] = useState(null)
@@ -1800,8 +2027,21 @@ window.__ModuleLoader__.load({
             todo.category === 'requirement' && todo.hours > 0
               ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
               : null,
+            // 已完成的事再喊「逾期」没有意义，改回显示原定日期。
             todo.due ? h('span', { className: 'wb-chip' + (overdue ? ' danger' : '') },
-              h(Icon, { name: 'calendar', size: 11 }), dueLabel(todo.due)) : null),
+              h(Icon, { name: 'calendar', size: 11 }),
+              todo.done
+                ? String(todo.due).slice(5).replace('-', '/') + ' 到期'
+                : dueLabel(todo.due)) : null,
+            // 完成时间记在数据里，卡片上直接给出来：周报的对账口径就是它。
+            todo.done
+              ? h('span', {
+                className: 'wb-chip wb-done-chip',
+                title: todo.doneAt ? '完成于 ' + clockTime(todo.doneAt) : '这条待办没有记录完成时间（老数据）',
+              },
+              h(Icon, { name: 'check', size: 11 }),
+              todo.doneAt ? shortTime(todo.doneAt) + ' ' + clockTime(todo.doneAt).slice(0, 5) + ' 完成' : '完成时间未记录')
+              : null),
           // 项目单独一行：chips 挤在一行时标题容易被压得只剩两个字。
           project
             ? h('button', {
@@ -1981,6 +2221,12 @@ window.__ModuleLoader__.load({
             h('p', { className: 'wb-sub' }, subtitle)),
           h('div', { className: 'wb-head-actions' },
             h('button', {
+              className: 'wb-btn wb-btn-ghost',
+              title: '按本周完成和未完成生成 Markdown 周报',
+              onClick: () => setReportOpen(true),
+              disabled: Boolean(dialog) || Boolean(settingsOpen) || !state,
+            }, h(Icon, { name: 'note', size: 14 }), '导出周报'),
+            h('button', {
               className: 'wb-btn wb-btn-primary',
               onClick: openCreateProject,
               disabled: Boolean(dialog) || Boolean(settingsOpen) || busy,
@@ -2086,6 +2332,15 @@ window.__ModuleLoader__.load({
           onUpdate: updateTag,
           onRemove: removeTag,
           onClose: () => setTagOpen(false),
+        }) : null,
+
+        reportOpen ? h(ReportDialog, {
+          report: state?.report,
+          // 模板保存后后端返回的是完整视图，直接换掉 state 最省事；
+          // 导出只带回 sync，单独合并，别把界面上的其它数据冲掉。
+          onState: next => setState(current => (typeof next === 'function' ? next(current) : next)),
+          onNotify: flash,
+          onClose: () => setReportOpen(false),
         }) : null,
 
         tagMenuNode,
@@ -2425,6 +2680,33 @@ window.__ModuleLoader__.load({
       .wb-tag-new { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--wb-line); }
       .wb-tag-new .wb-input:first-child { flex: 1 1 auto; min-width: 0; }
       .wb-tag-hint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--wb-faint); }
+
+      /* 周报导出：预览是等宽文本，模板和参数表放在同一条竖排里滚动。 */
+      .wb-report-pane { display: flex; flex-direction: column; gap: 9px; }
+      .wb-report-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wb-report-nav { display: inline-flex; align-items: center; gap: 2px; }
+      .wb-report-nav .wb-flip { transform: scaleX(-1); }
+      .wb-report-week { display: inline-flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 600; min-width: 132px; justify-content: center; font-variant-numeric: tabular-nums; }
+      .wb-report-week em { font-style: normal; font-size: 11px; font-weight: 400; color: var(--wb-faint); }
+      .wb-report-sum { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .wb-report-preview { margin: 0; padding: 12px 14px; max-height: 50vh; overflow: auto; border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-sunken); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.68; white-space: pre-wrap; word-break: break-word; }
+      .wb-report-loading { display: flex; align-items: center; gap: 8px; padding: 28px 4px; font-size: 12.5px; color: var(--wb-faint); }
+      .wb-report-textarea { min-height: 200px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; }
+      .wb-report-tpl-bar { display: flex; align-items: center; gap: 8px; }
+      .wb-report-path { font-size: 11.5px; color: var(--wb-faint); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-vars { border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-raised); overflow: hidden; }
+      .wb-vars-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--wb-faint); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; }
+      .wb-vars-head:hover { color: var(--wb-ink); }
+      .wb-vars-head svg { transition: transform .15s ease; }
+      .wb-vars-open { transform: rotate(90deg); }
+      .wb-vars-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; max-height: 30vh; overflow: auto; }
+      .wb-vars-group { display: flex; flex-direction: column; gap: 1px; }
+      .wb-vars-title { font-size: 11px; color: var(--wb-faint); padding: 2px 6px; }
+      .wb-var-row { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 4px 6px; border: 0; border-radius: 7px; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+      .wb-var-row:hover { background: var(--wb-sunken); }
+      .wb-var-row code { font-size: 11.5px; color: var(--wb-accent); }
+      .wb-var-desc { font-size: 11.5px; color: var(--wb-faint); }
+      .wb-var-sample { font-size: 11px; color: var(--wb-faint); opacity: .8; white-space: nowrap; }
       .wb-chip.danger, .wb-chip-ws.danger { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
       .wb-chip.warn, .wb-chip-ws.warn { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
       .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }
@@ -2437,6 +2719,7 @@ window.__ModuleLoader__.load({
       .wb-cat.bug { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 32%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }
       .wb-cat.maintenance { color: var(--wb-faint); }
       .wb-hours-chip { color: var(--wb-ink); font-variant-numeric: tabular-nums; }
+      .wb-done-chip { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 30%, transparent); background: color-mix(in srgb, var(--wb-ok) 7%, transparent); font-variant-numeric: tabular-nums; }
       .wb-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
       .wb-chip-x { border: 0; background: transparent; padding: 0; display: inline-flex; cursor: pointer; color: inherit; opacity: .7; }
       .wb-chip-x:hover { opacity: 1; }
@@ -2666,6 +2949,9 @@ window.__ModuleLoader__.load({
         .wb-select-wide { max-width: none; }
         .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
         .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
+        .wb-var-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+        .wb-var-sample { display: none; }
+        .wb-report-preview { max-height: 40vh; font-size: 11.5px; }
       }
     `
 
