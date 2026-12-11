@@ -48,6 +48,9 @@ window.__ModuleLoader__.load({
     const CATEGORY_LABEL = { requirement: '需求', bug: 'BUG', maintenance: '日常维护' }
     const CATEGORY_SHORT = { requirement: '需求', bug: 'BUG', maintenance: '维护' }
     const STATUS_LABEL = { active: '进行中', paused: '暂停', done: '已完成' }
+    // 标签色只存名字，具体色值在 CSS 的 .tag-* 里，深色主题能跟着调。
+    const TAG_COLORS = ['blue', 'green', 'amber', 'violet', 'teal', 'red', 'gray']
+    const TAG_COLOR_LABEL = { blue: '蓝', green: '绿', amber: '橙', violet: '紫', teal: '青', red: '红', gray: '灰' }
     const FILTERS = [
       { id: 'open', label: '未完成' },
       { id: 'all', label: '全部' },
@@ -1006,6 +1009,128 @@ window.__ModuleLoader__.load({
         foot))
     }
 
+    // 标签维护：改名、改色、删除、新建。改名要防重名，删除会从所有待办上摘掉，
+    // 所以删除按钮留了「再点一次确认」。
+    function TagDialog({ tags, busy, onCreate, onUpdate, onRemove, onClose }) {
+      const [names, setNames] = useState({})
+      const [newName, setNewName] = useState('')
+      const [newColor, setNewColor] = useState('blue')
+      const [armed, setArmed] = useState('')
+
+      // 标签列表是父组件刷新后传进来的，本地只留「正在编辑的名字」。
+      useEffect(() => {
+        setNames(current => {
+          const next = { ...current }
+          for (const tag of tags) {
+            if (!(tag.id in next)) next[tag.id] = tag.name
+          }
+          for (const id of Object.keys(next)) {
+            if (!tags.some(tag => tag.id === id)) delete next[id]
+          }
+          return next
+        })
+      }, [tags])
+
+      const commitName = tag => {
+        const name = String(names[tag.id] ?? tag.name).trim()
+        if (!name || name === tag.name) {
+          setNames(current => ({ ...current, [tag.id]: tag.name }))
+          return
+        }
+        onUpdate({ id: tag.id, name })
+      }
+
+      const submitNew = () => {
+        const name = newName.trim()
+        if (!name) return
+        onCreate({ name, color: newColor })
+        setNewName('')
+      }
+
+      return h('div', {
+        className: 'wb-overlay',
+        onMouseDown: event => {
+          if (event.target === event.currentTarget) onClose()
+        },
+      },
+      h('div', { className: 'wb-dialog', role: 'dialog', 'aria-modal': true },
+        h('div', { className: 'wb-dialog-head' },
+          h('h2', null, '标签维护'),
+          h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
+        h('div', { className: 'wb-dialog-body' },
+          h('p', { className: 'wb-tag-hint' }, '右键待办卡片可以勾选标签；这里是标签本身的维护，改名不影响已挂上的待办。'),
+          tags.length === 0
+            ? h('p', { className: 'wb-tag-hint' }, '还没有标签，在下面建一个。')
+            : h('div', { className: 'wb-tag-list' }, tags.map(tag => h('div', { key: tag.id, className: 'wb-tag-row' },
+              h('i', { className: 'wb-tag-dot tag-' + tag.color }),
+              h('input', {
+                className: 'wb-input',
+                value: names[tag.id] ?? tag.name,
+                disabled: busy,
+                onChange: event => setNames(current => ({ ...current, [tag.id]: event.target.value })),
+                onBlur: () => commitName(tag),
+                onKeyDown: event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitName(tag)
+                    event.currentTarget.blur()
+                  }
+                  if (event.key === 'Escape') {
+                    event.stopPropagation()
+                    setNames(current => ({ ...current, [tag.id]: tag.name }))
+                  }
+                },
+              }),
+              h('select', {
+                className: 'wb-input wb-tag-color',
+                value: tag.color,
+                disabled: busy,
+                title: '标签颜色',
+                onChange: event => onUpdate({ id: tag.id, color: event.target.value }),
+              }, TAG_COLORS.map(color => h('option', { key: color, value: color }, TAG_COLOR_LABEL[color]))),
+              h('button', {
+                className: 'wb-icon-btn' + (armed === tag.id ? ' danger' : ''),
+                title: armed === tag.id ? '再点一次删除，会从所有待办上摘掉' : '删除标签',
+                disabled: busy,
+                onClick: () => {
+                  if (armed === tag.id) {
+                    onRemove(tag)
+                    setArmed('')
+                    return
+                  }
+                  setArmed(tag.id)
+                },
+              }, h(Icon, { name: armed === tag.id ? 'alert' : 'trash', size: 14 }))))),
+          h('div', { className: 'wb-tag-new' },
+            h('input', {
+              className: 'wb-input',
+              value: newName,
+              placeholder: '新标签名称，例如「等测试提测」',
+              disabled: busy,
+              onChange: event => setNewName(event.target.value),
+              onKeyDown: event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  submitNew()
+                }
+              },
+            }),
+            h('select', {
+              className: 'wb-input wb-tag-color',
+              value: newColor,
+              disabled: busy,
+              title: '新标签颜色',
+              onChange: event => setNewColor(event.target.value),
+            }, TAG_COLORS.map(color => h('option', { key: color, value: color }, TAG_COLOR_LABEL[color]))),
+            h('button', {
+              className: 'wb-btn wb-btn-primary',
+              disabled: busy || !newName.trim(),
+              onClick: submitNew,
+            }, busy ? h(Spinner, null) : h(Icon, { name: 'plus', size: 13 }), '添加'))),
+        h('div', { className: 'wb-dialog-foot' },
+          h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose }, '关闭'))))
+    }
+
     function Panel() {
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
@@ -1030,6 +1155,9 @@ window.__ModuleLoader__.load({
       const [armed, setArmed] = useState('')
       const [pending, setPending] = useState('')
       const [toast, setToast] = useState(null)
+      // 右键菜单记坐标和待办 ID：位置要跟鼠标走，所以不能只存「打开没打开」。
+      const [tagMenu, setTagMenu] = useState(null)
+      const [tagOpen, setTagOpen] = useState(false)
       const titleRef = useRef(null)
       const toastTimer = useRef(0)
       // setState 是异步的，连点两次时第二次点击拿到的 busy 还是 false。
@@ -1110,6 +1238,8 @@ window.__ModuleLoader__.load({
       const workspaces = state?.workspaces ?? []
       const stats = state?.stats ?? {}
       const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+      const tags = state?.tags ?? []
+      const tagMap = useMemo(() => new Map(tags.map(tag => [tag.id, tag])), [tags])
       const needle = query.trim().toLowerCase()
 
       const visibleTodos = useMemo(() => todos.filter(todo => {
@@ -1339,6 +1469,32 @@ window.__ModuleLoader__.load({
           flash(error.message || '打开失败', 'warn')
         }
       }, [flash])
+
+      const openTagMenu = (todo, x, y) => setTagMenu({ todoId: todo.id, x, y })
+
+      // 菜单点外部或按 Esc 关掉；不挂文档级 click 监听是为了不误伤卡片本身的点击。
+      useEffect(() => {
+        if (!tagMenu) return undefined
+        const onKey = event => {
+          if (event.key === 'Escape') setTagMenu(null)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [tagMenu])
+
+      // 勾一个标签就提交一次：菜单不关，可以连着点好几个。
+      const toggleTodoTag = async (todo, tag) => {
+        const live = todos.find(item => item.id === todo.id) || todo
+        const current = live.tags || []
+        const next = current.includes(tag.id)
+          ? current.filter(id => id !== tag.id)
+          : [...current, tag.id]
+        await act('/todo/update', { id: live.id, tags: next })
+      }
+
+      const createTag = payload => act('/tag/create', payload, '标签已添加')
+      const updateTag = payload => act('/tag/update', payload, '标签已更新')
+      const removeTag = tag => act('/tag/remove', { id: tag.id }, '标签已删除')
 
       const settings = state?.settings ?? null
       const sync = state?.sync ?? null
@@ -1598,6 +1754,13 @@ window.__ModuleLoader__.load({
           key: todo.id,
           className: 'wb-todo wb-card cat-' + (todo.category || 'maintenance')
             + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
+          // 右键弹标签菜单：标签是「走到哪一步」，改动比编辑整条待办频繁得多，
+          // 让它比进编辑框少两步。
+          onContextMenu: event => {
+            event.preventDefault()
+            if (busy) return
+            openTagMenu(todo, event.clientX, event.clientY)
+          },
         },
         h('div', { className: 'wb-todo-top' },
           h('button', {
@@ -1622,6 +1785,13 @@ window.__ModuleLoader__.load({
               onClick: () => requestDelete('todo', todo.id),
             }, h(Icon, { name: armedRow ? 'alert' : 'trash', size: 14 })))),
         h('div', { className: 'wb-todo-main' },
+          (todo.tags || []).length > 0
+            ? h('div', { className: 'wb-tags' }, (todo.tags || []).map(id => tagMap.get(id)).filter(Boolean).map(tag => h('span', {
+              key: tag.id,
+              className: 'wb-tag tag-' + tag.color,
+              title: '标签：' + tag.name,
+            }, tag.name)))
+            : null,
           todo.note ? h('p', { className: 'wb-todo-note' }, todo.note) : null,
           h('div', { className: 'wb-meta' },
             h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
@@ -1757,6 +1927,53 @@ window.__ModuleLoader__.load({
           ? '数据保存在 Git 仓库 ' + (state?.dataPath || '') + (sync?.ok === false ? '（上次同步失败）' : '')
           : '数据保存在 ' + (state?.dataPath || '本机') + '，只在本机读写。'))
 
+      const menuTodo = tagMenu ? todos.find(todo => todo.id === tagMenu.todoId) || null : null
+
+      // 右键菜单：一列标签 + 维护入口。高度估着算，够把菜单往回收进视口。
+      const tagMenuNode = menuTodo
+        ? h('div', {
+          className: 'wb-menu-layer',
+          onMouseDown: event => {
+            if (event.target === event.currentTarget) setTagMenu(null)
+          },
+          onContextMenu: event => event.preventDefault(),
+        },
+        h('div', {
+          className: 'wb-menu',
+          role: 'menu',
+          'aria-label': '给这条待办加标签',
+          style: {
+            left: Math.max(8, Math.min(tagMenu.x, window.innerWidth - 232)) + 'px',
+            top: Math.max(8, Math.min(tagMenu.y, window.innerHeight - (110 + tags.length * 32))) + 'px',
+          },
+        },
+        h('div', { className: 'wb-menu-head' }, h(Icon, { name: 'tag', size: 11 }), '标签'),
+        tags.length === 0
+          ? h('p', { className: 'wb-menu-empty' }, '还没有标签，去下面建一个')
+          : tags.map(tag => {
+            const on = (menuTodo.tags || []).includes(tag.id)
+            return h('button', {
+              key: tag.id,
+              className: 'wb-menu-item' + (on ? ' on' : ''),
+              role: 'menuitemcheckbox',
+              'aria-checked': on,
+              title: (on ? '取消「' : '加上「') + tag.name + '」',
+              onClick: () => toggleTodoTag(menuTodo, tag),
+            },
+            h('span', { className: 'wb-menu-check' }, on ? h(Icon, { name: 'check', size: 11 }) : null),
+            h('i', { className: 'wb-tag-dot tag-' + tag.color }),
+            h('span', { className: 'wb-menu-text' }, tag.name))
+          }),
+        h('div', { className: 'wb-menu-sep' }),
+        h('button', {
+          className: 'wb-menu-item',
+          onClick: () => {
+            setTagMenu(null)
+            setTagOpen(true)
+          },
+        }, Icon({ name: 'settings', size: 12 }), h('span', { className: 'wb-menu-text' }, '维护标签…'))))
+        : null
+
       return h('div', { className: 'wb-root' },
         h('header', { className: 'wb-head' },
           h('div', { className: 'wb-head-main' },
@@ -1831,7 +2048,7 @@ window.__ModuleLoader__.load({
                     h(Icon, { name: 'close', size: 11 }))
                     : null,
                   h('span', { className: 'wb-stat-spacer' }),
-                  h('span', { className: 'wb-hint' }, '点击卡片标题可直接编辑')),
+                  h('span', { className: 'wb-hint' }, '右键卡片加标签 · 点标题编辑')),
                 todoList)
               : h('div', { className: 'wb-pane' },
                 h('div', { className: 'wb-list-head' },
@@ -1861,6 +2078,17 @@ window.__ModuleLoader__.load({
           onSync: syncNow,
           onClose: () => setSettingsOpen(false),
         }) : null,
+
+        tagOpen ? h(TagDialog, {
+          tags,
+          busy,
+          onCreate: createTag,
+          onUpdate: updateTag,
+          onRemove: removeTag,
+          onClose: () => setTagOpen(false),
+        }) : null,
+
+        tagMenuNode,
 
         toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
     }
@@ -2146,6 +2374,57 @@ window.__ModuleLoader__.load({
         border: 1px solid var(--wb-line); background: var(--wb-sunken); color: var(--wb-faint);
       }
       .wb-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      /* 标签：色值放在 .tag-* 上，标签块和右键菜单里的圆点共用一套。 */
+      .tag-blue { --c: #3b82f6; }
+      .tag-green { --c: #16a34a; }
+      .tag-amber { --c: #d97706; }
+      .tag-violet { --c: #7c3aed; }
+      .tag-teal { --c: #0d9488; }
+      .tag-red { --c: #dc2626; }
+      .tag-gray { --c: #6b7280; }
+      .wb-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+      .wb-tag {
+        display: inline-flex; align-items: center; max-width: 100%;
+        font-size: 10.5px; line-height: 1.7; padding: 0 7px; border-radius: 999px;
+        border: 1px solid color-mix(in srgb, var(--c) 34%, transparent);
+        background: color-mix(in srgb, var(--c) 11%, transparent);
+        color: color-mix(in srgb, var(--c) 74%, var(--wb-ink));
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .wb-todo.done .wb-tag { opacity: .6; }
+      .wb-tag-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+
+      /* 右键标签菜单：比弹窗轻，点外面就散。 */
+      .wb-menu-layer { position: fixed; inset: 0; z-index: 70; }
+      .wb-menu {
+        position: absolute; min-width: 200px; max-width: 240px; padding: 6px;
+        display: flex; flex-direction: column; gap: 2px;
+        background: var(--wb-surface); border: 1px solid var(--wb-line-strong);
+        border-radius: 10px; box-shadow: 0 16px 40px rgba(0,0,0,.22);
+      }
+      .wb-menu-head { display: flex; align-items: center; gap: 4px; padding: 3px 7px 4px; font-size: 11px; color: var(--wb-faint); }
+      .wb-menu-item {
+        display: flex; align-items: center; gap: 7px; width: 100%;
+        padding: 6px 7px; border: 0; border-radius: 7px; background: transparent;
+        color: var(--wb-ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+      }
+      .wb-menu-item:hover { background: var(--wb-sunken); }
+      .wb-menu-item.on { color: var(--wb-accent); }
+      .wb-menu-item:disabled { opacity: .5; cursor: default; }
+      .wb-menu-check { width: 12px; flex: none; display: inline-flex; justify-content: center; }
+      .wb-menu-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wb-menu-sep { height: 1px; margin: 4px 2px; background: var(--wb-line); }
+      .wb-menu-empty { margin: 0 7px 4px; font-size: 11.5px; color: var(--wb-faint); }
+
+      /* 标签维护弹窗 */
+      .wb-tag-list { display: flex; flex-direction: column; gap: 7px; }
+      .wb-tag-row { display: flex; align-items: center; gap: 8px; }
+      .wb-tag-row .wb-input { flex: 1 1 auto; min-width: 0; }
+      .wb-tag-color { flex: none; width: 74px; }
+      .wb-tag-new { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--wb-line); }
+      .wb-tag-new .wb-input:first-child { flex: 1 1 auto; min-width: 0; }
+      .wb-tag-hint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--wb-faint); }
       .wb-chip.danger, .wb-chip-ws.danger { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
       .wb-chip.warn, .wb-chip-ws.warn { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
       .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }

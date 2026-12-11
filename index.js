@@ -83,10 +83,13 @@ function installTools(ctx, service) {
             'addproject',
             'updateproject',
             'removeproject',
+            'addtag',
+            'updatetag',
+            'removetag',
           ],
-          description: 'state: 读取全部待办和项目；workspaces: 列出可关联的 DSH 工作区；addtodo: 新增待办；updatetodo: 更新待办；donetodo: 勾选完成/取消完成；removetodo: 删除待办；addproject: 新增项目；updateproject: 更新项目；removeproject: 删除项目。',
+          description: 'state: 读取全部待办、项目和标签；workspaces: 列出可关联的 DSH 工作区；addtodo: 新增待办；updatetodo: 更新待办；donetodo: 勾选完成/取消完成；removetodo: 删除待办；addproject: 新增项目；updateproject: 更新项目；removeproject: 删除项目；addtag: 新增标签；updatetag: 重命名/改色；removetag: 删除标签（同时从待办上摘掉）。',
         },
-        id: { type: 'string', description: '待办或项目的 ID。' },
+        id: { type: 'string', description: '待办、项目或标签的 ID。' },
         title: { type: 'string', description: '待办标题。' },
         note: { type: 'string', description: '待办备注。' },
         category: {
@@ -100,6 +103,19 @@ function installTools(ctx, service) {
         due: { type: 'string', description: '截止日期，格式 YYYY-MM-DD；空字符串表示不设截止日期。' },
         projectId: { type: 'string', description: '待办关联的项目 ID，空字符串表示不关联。' },
         done: { type: 'boolean', description: '待办是否已完成。' },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '待办标签，传标签 ID 或名称都可以；整体替换，空数组表示清空。'
+            + '默认标签：初版代码上线、等待交付确认、自测中、已更新测试、已更新正式。',
+        },
+        tagId: { type: 'string', description: '要改名或删除的标签 ID。' },
+        tagName: { type: 'string', description: '标签名称，addtag 必填，updatetag 用于改名。' },
+        tagColor: {
+          type: 'string',
+          enum: ['blue', 'green', 'amber', 'violet', 'teal', 'red', 'gray'],
+          description: '标签颜色，默认 blue。',
+        },
         name: { type: 'string', description: '项目名称。' },
         description: { type: 'string', description: '项目描述。' },
         status: { type: 'string', enum: ['active', 'paused', 'done'], description: '项目状态。' },
@@ -140,6 +156,7 @@ function installTools(ctx, service) {
             hours: args.hours,
             due: args.due,
             projectId: args.projectId,
+            tags: args.tags,
           }))
         case 'updatetodo':
           return service.updateTodo(provided({
@@ -151,12 +168,26 @@ function installTools(ctx, service) {
             hours: args.hours,
             due: args.due,
             projectId: args.projectId,
+            tags: args.tags,
             done: args.done,
           }))
         case 'donetodo':
           return service.updateTodo({ id: args.id, done: args.done !== false })
         case 'removetodo':
           return service.removeTodo({ id: args.id })
+        case 'addtag':
+          return service.createTag(provided({
+            name: args.tagName,
+            color: args.tagColor,
+          }))
+        case 'updatetag':
+          return service.updateTag(provided({
+            id: args.tagId || args.id,
+            name: args.tagName,
+            color: args.tagColor,
+          }))
+        case 'removetag':
+          return service.removeTag({ id: args.tagId || args.id })
         case 'addproject':
           return service.createProject(provided({
             name: args.name,
@@ -219,7 +250,7 @@ export function apply(ctx, config = {}) {
   route('/health', 'GET', async () => json({
     ok: true,
     plugin: name,
-    version: '1.9.0',
+    version: '1.10.0',
     dataPath: service.dataPath,
   }))
 
@@ -267,6 +298,21 @@ export function apply(ctx, config = {}) {
   route('/project/create', 'POST', async request => {
     const body = await readJson(request)
     return json(await service.createProject(body))
+  })
+
+  route('/tag/create', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.createTag(body))
+  })
+
+  route('/tag/update', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.updateTag(body))
+  })
+
+  route('/tag/remove', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.removeTag(body))
   })
 
   route('/project/update', 'POST', async request => {
