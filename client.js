@@ -115,6 +115,19 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    // 系统地址常被记成 117.160.170.99:9001/EBM/pages/index.html 这种没带协议的样子，
+    // 补一个 http:// 就能直接开。乱写的（中文说明、jdbc:oracle:thin:…）保持纯文本。
+    function openableAddress(value) {
+      const text = String(value || '').trim()
+      if (!text || /\s/.test(text)) return ''
+      if (/^(https?|mailto):/i.test(text)) return text
+      if (/^www\./i.test(text)) return 'http://' + text
+      if (/^(\d{1,3}(\.\d{1,3}){3}|[a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?(\/|$)/i.test(text)) {
+        return 'http://' + text
+      }
+      return ''
+    }
+
     function Icon({ name, size = 16, className = '' }) {
       return h('svg', {
         className,
@@ -440,14 +453,27 @@ window.__ModuleLoader__.load({
             h('button', { className: 'wb-btn wb-btn-ghost', onClick: () => onAddTodo(project) }, Icon({ name: 'plus', size: 13 }), '添加待办'))))
     }
 
-    function ResourceRow({ resource, revealed, onToggleReveal, onCopy, onEdit, onRemove }) {
+    function ResourceRow({ resource, revealed, onToggleReveal, onCopy, onEdit, onRemove, onOpen }) {
       const meta = RESOURCE_META[resource.kind] || RESOURCE_META.db
+      // 只有「系统地址」这一类做成一键打开：数据库连接串、跳板机主机名点开也没有意义。
+      // 地址写成 117.160.170.99:9001/EBM 这种没带协议的，补 http:// 再交给系统浏览器。
+      const href = resource.kind === 'url' ? openableAddress(resource.address) : ''
       return h('div', { className: 'wb-res' },
         h('span', { className: 'wb-res-icon' }, h(Icon, { name: meta.icon, size: 14 })),
         h('div', { className: 'wb-res-body' },
           h('div', { className: 'wb-res-name' }, resource.name || resource.address || '未命名'),
           h('div', { className: 'wb-res-meta' },
-            resource.address ? h('span', { className: 'wb-res-addr', title: resource.address }, resource.address) : null,
+            resource.address
+              ? (href
+                ? h('button', {
+                  className: 'wb-res-addr wb-res-addr-link',
+                  title: '在浏览器打开 ' + resource.address,
+                  onClick: () => onOpen?.(href),
+                },
+                h('span', { className: 'wb-res-addr-text' }, resource.address),
+                h(Icon, { name: 'external', size: 10, className: 'wb-fact-go' }))
+                : h('span', { className: 'wb-res-addr', title: resource.address }, resource.address))
+              : null,
             resource.account ? h('span', { className: 'wb-res-account' },
               h(Icon, { name: 'user', size: 10 }), resource.account) : null,
             resource.secret
@@ -527,7 +553,7 @@ window.__ModuleLoader__.load({
             Icon({ name: 'check', size: 13 }), '存入清单')))
     }
 
-    function ProjectDialog({ dialog, workspaces, todos, saving, onChange, onSave, onClose, onNotify }) {
+    function ProjectDialog({ dialog, workspaces, todos, saving, onChange, onSave, onClose, onNotify, onOpenLink }) {
       const draft = dialog.draft
       const [pane, setPane] = useState(dialog.pane || 'info')
       const [manual, setManual] = useState('')
@@ -719,6 +745,7 @@ window.__ModuleLoader__.load({
                 revealed: reveal === item.id,
                 onToggleReveal: () => setReveal(reveal === item.id ? '' : item.id),
                 onCopy: copySecret,
+                onOpen: onOpenLink,
                 onEdit: () => setResourceForm({ ...item }),
                 onRemove: () => set({ resources: resources.filter(entry => entry.id !== item.id) }),
               })))
@@ -2313,6 +2340,7 @@ window.__ModuleLoader__.load({
           onSave: saveProject,
           onClose: () => setDialog(null),
           onNotify: flash,
+          onOpenLink: openExternal,
         }) : null,
 
         settingsOpen && settings ? h(SettingsDialog, {
@@ -2912,6 +2940,22 @@ window.__ModuleLoader__.load({
       .wb-res-name { font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .wb-res-meta { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--wb-faint); }
       .wb-res-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      /* 系统地址可点：长得还是那段等宽地址，hover 才露出「能点」的意思。 */
+      .wb-res-addr-link {
+        display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
+        border: 0; background: transparent; padding: 0; cursor: pointer;
+        font: inherit; font-size: inherit; color: var(--wb-faint);
+        text-align: left;
+      }
+      .wb-res-addr-link:hover { color: var(--wb-accent); }
+      /* 常驻虚线：不抢视线，但一眼能看出这段地址是能点的。 */
+      .wb-res-addr-text {
+        min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        text-decoration: underline dotted;
+        text-underline-offset: 2px;
+        text-decoration-color: color-mix(in srgb, var(--wb-faint) 55%, transparent);
+      }
+      .wb-res-addr-link:hover .wb-res-addr-text { text-decoration: underline; }
       .wb-res-account { display: inline-flex; align-items: center; gap: 3px; }
       .wb-res-secret { display: inline-flex; align-items: center; gap: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       .wb-res-secret .masked { letter-spacing: 1px; }
