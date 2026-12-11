@@ -100,9 +100,14 @@ test('默认模板渲染出各小节和统计数字', async () => {
   assert.match(plan.markdown, /退货流程改造/)
   assert.match(plan.markdown, /## 二、本周完成/)
   assert.match(plan.markdown, /## 三、未完成事项/)
-  assert.match(plan.markdown, /8h/)
+  assert.match(plan.markdown, /8 小时/)
   assert.match(plan.markdown, /逾期 7300 天|逾期 \d+ 天/)
   assert.match(plan.markdown, /初版代码上线/)
+  // 默认模板不用表格：贴进 Word / 企微不会散列。
+  assert.doesNotMatch(plan.markdown, /^\|/m)
+  // 项目是一级序号，待办是二级序号，项目不再塞进括号里。
+  assert.match(plan.markdown, /^1\. 退货流程改造（1 条 · 8 小时）$/m)
+  assert.match(plan.markdown, /^   （1）【需求】退货流程改造 · 完成 \d{2}\/\d{2} \d{2}:\d{2} · 8 小时 · 标签：初版代码上线$/m)
 })
 
 test('只有本周完成的待办进周报，上周完成的不算', async () => {
@@ -135,7 +140,7 @@ test('未完成不受周区间限制，逾期单独列一块', async () => {
   assert.equal(plan.summary.open, 1)
   assert.equal(plan.summary.overdue, 1)
   assert.match(plan.markdown, /很早建的单子/)
-  assert.match(plan.markdown, /01\/01 到期/)
+  assert.match(plan.markdown, /应 01\/01 完成/)
 })
 
 test('没有数据时各块给占位文案，不留空表头', async () => {
@@ -150,13 +155,44 @@ test('没有数据时各块给占位文案，不留空表头', async () => {
   assert.doesNotMatch(plan.markdown, /\| 到期 \| 类型 \|/)
 })
 
-test('表格里的竖线和换行不会冲散列', async () => {
+test('标题里的竖线在序号版里保持原样，换行被压平', async () => {
   const { service, dataFile } = await setup()
   await seed(dataFile, [
     { id: 't-1', title: 'A|B 两段\n第二行', done: true, doneAt: new Date().toISOString(), createdAt: new Date().toISOString() },
   ])
   const plan = await service.previewReport({ weekOffset: 0 })
-  assert.match(plan.markdown, /A\\\|B 两段 第二行/)
+  assert.match(plan.markdown, /A\|B 两段 第二行/)
+  // 序号列表不需要转义竖线，转义了会原样显示成 \|。
+  assert.doesNotMatch(plan.markdown, /A\\\|B/)
+})
+
+test('表格版变量仍然自己转义竖线，不会冲散列', async () => {
+  const { service, dataFile } = await setup()
+  // 先写数据再改模板：seed 会整份覆盖数据文件。
+  await seed(dataFile, [
+    { id: 't-1', title: 'A|B 两段', done: true, doneAt: new Date().toISOString(), createdAt: new Date().toISOString() },
+  ])
+  await service.saveTemplate({ body: '{{doneTable}}' })
+  const plan = await service.previewReport({ weekOffset: 0 })
+  assert.match(plan.markdown, /A\\\|B 两段/)
+})
+
+test('老出厂模板（整篇表格）读盘时换成序号版', async () => {
+  const { service, dataFile } = await setup()
+  // 夹具是 1.11.0 的出厂模板：内容逐字一致才算「用户从没改过」。
+  const legacy = await readFile(new URL('./fixtures/legacy-default-template.md', import.meta.url), 'utf8')
+  await writeFile(dataFile, JSON.stringify({ version: 1, todos: [], projects: [], template: legacy }), 'utf8')
+  const view = await service.view()
+  assert.equal(view.report.template, DEFAULT_TEMPLATE)
+  assert.match(view.report.template, /\{\{doneNumbered\}\}/)
+})
+
+test('用户自己写的模板（哪怕很短）不会被当成出厂模板覆盖', async () => {
+  const { service, dataFile } = await setup()
+  const custom = '| 指标 | 数值 |\n|:--|--:|\n| 本周完成 | {{doneCount}} 条 |'
+  await writeFile(dataFile, JSON.stringify({ version: 1, todos: [], projects: [], template: custom }), 'utf8')
+  const view = await service.view()
+  assert.equal(view.report.template, custom)
 })
 
 test('未知变量原样保留，并回报给界面', async () => {
