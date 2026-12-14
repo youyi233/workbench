@@ -97,7 +97,7 @@ D:\githubPro\DSHc\workbench
 
 | 项目 | 用途 | 要求 |
 |:--|:--|:--|
-| DSH | 运行插件 | 满足 `engines.dsh`（当前 `^0.2.3-alpha.3`） |
+| DSH | 运行插件 | 满足 `engines.dsh`（当前 `^0.2.3-alpha.3 \|\| ^0.3.0-0`，即 0.2.3 与 0.3.x 都装得上） |
 | Node | 运行 Host 端 | `>= 22`（DSH 自带） |
 | Git | 只用于你自己的仓库 | 本插件不依赖 Git |
 
