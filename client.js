@@ -47,6 +47,8 @@ window.__ModuleLoader__.load({
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
+    // 轮动卡一屏显示几条：三条正好一眼扫完，再多就顶到录入框下面去了。
+    const SPOT_ROWS = 3
     const CATEGORY_ORDER = ['requirement', 'bug', 'maintenance']
     const CATEGORY_LABEL = { requirement: '需求', bug: 'BUG', maintenance: '日常维护' }
     const CATEGORY_SHORT = { requirement: '需求', bug: 'BUG', maintenance: '维护' }
@@ -1566,8 +1568,14 @@ window.__ModuleLoader__.load({
 
       const spotTotal = spotTodos.length
       // 列表缩短后 cursor 可能越界，取模而不是再写一遍 state。
-      const spotIndex = spotTotal ? spotCursor % spotTotal : 0
-      const spotTodo = spotTotal ? spotTodos[spotIndex] : null
+      const spotStart = spotTotal ? spotCursor % spotTotal : 0
+      // 一屏三条一起滚：每次只挪一条，看起来像列表在往上走，不会整页跳。
+      // 走到末尾绕着接回开头，所以窗口永远是满的（不足三条时就按实际条数）。
+      const spotRows = spotTotal === 0
+        ? []
+        : Array.from({ length: Math.min(SPOT_ROWS, spotTotal) },
+          (unused, index) => spotTodos[(spotStart + index) % spotTotal])
+      const spotEnd = Math.min(spotStart + spotRows.length, spotTotal)
 
       const stepSpot = useCallback(delta => {
         setSpotCursor(current => current + delta)
@@ -2067,65 +2075,67 @@ window.__ModuleLoader__.load({
           ? h('p', { className: 'wb-compose-hint' }, '需求类待办需要同时填写工时和到期时间，填完才能保存。')
           : null)
 
-      // 右侧轮动卡：按创建时间把未完成的待办一条条翻出来，免得老任务一直沉在底下。
-      // 鼠标悬停即暂停——盯着某条看的时候不该被换掉。
-      const spotProject = spotTodo && spotTodo.projectId ? projectMap.get(spotTodo.projectId) : null
-      const spotOverdue = Boolean(spotTodo && spotTodo.due && spotTodo.due < todayKey())
+      // 右侧轮动卡：按创建时间把未完成的待办一排三条滚着翻，免得老任务一直沉在底下。
+      // 鼠标悬停即暂停——盯着某几条看的时候不该被换掉。
+      const spotOverdue = todo => Boolean(todo.due && todo.due < todayKey())
       const spotCard = h('div', {
-        className: 'wb-spot' + (spotTodo ? '' : ' empty') + (spotPaused ? ' paused' : ''),
+        className: 'wb-spot' + (spotTotal ? '' : ' empty') + (spotPaused ? ' paused' : ''),
         onMouseEnter: () => setSpotPaused(true),
         onMouseLeave: () => setSpotPaused(false),
       },
       h('div', { className: 'wb-spot-head' },
         h('span', { className: 'wb-spot-label' }, h(Icon, { name: 'clock', size: 12 }), '未完成轮动'),
-        h('span', { className: 'wb-spot-count' }, spotTotal ? (spotIndex + 1) + ' / ' + spotTotal : '0 条'),
+        h('span', {
+          className: 'wb-spot-count',
+          title: '第 ' + (spotTotal ? spotStart + 1 : 0) + ' 条起，共 ' + spotTotal + ' 条未完成',
+        }, spotTotal ? (spotStart + 1) + '–' + spotEnd + ' / ' + spotTotal : '0 条'),
         spotTotal > 1
           ? h('div', { className: 'wb-spot-nav' },
             h('button', {
               className: 'wb-icon-btn tiny',
-              title: '上一条',
+              title: '往上滚一条',
               onClick: () => stepSpot(-1),
             }, h(Icon, { name: 'chevronLeft', size: 12 })),
             h('button', {
               className: 'wb-icon-btn tiny',
-              title: spotPaused ? '继续轮动' : '暂停轮动',
+              title: spotPaused ? '继续滚动' : '暂停滚动',
               onClick: () => setSpotPaused(!spotPaused),
             }, h(Icon, { name: spotPaused ? 'play' : 'pause', size: 11 })),
             h('button', {
               className: 'wb-icon-btn tiny',
-              title: '下一条',
+              title: '往下滚一条',
               onClick: () => stepSpot(1),
             }, h(Icon, { name: 'chevron', size: 12 })))
           : null),
-      spotTodo
-        ? h('button', {
-          className: 'wb-spot-body',
-          title: '点这里跳到底下这张卡片',
-          onClick: () => jumpToTodo(spotTodo),
-        },
-        h('div', { className: 'wb-spot-age' }, ageLabel(spotTodo.createdAt),
-          spotOverdue ? h('span', { className: 'wb-spot-flag' }, '已逾期') : null),
-        h('div', { className: 'wb-spot-title' }, spotTodo.title),
-        h('div', { className: 'wb-spot-meta' },
-          h('span', { className: 'wb-chip wb-cat ' + (spotTodo.category || 'maintenance') },
-            CATEGORY_SHORT[spotTodo.category] || '维护'),
-          spotTodo.due
-            ? h('span', { className: 'wb-chip' + (spotOverdue ? ' danger' : '') }, dueLabel(spotTodo.due))
-            : null,
-          spotTodo.hours > 0 ? h('span', { className: 'wb-chip' }, spotTodo.hours + 'h') : null),
-        // 项目名单独一行且只占一行：长项目名在这里省略，靠 title 看全，
-        // 不然它会把到期/工时挤到第二行，卡片高度跟着变。
-        spotProject
-          ? h('div', { className: 'wb-spot-proj', title: spotProject.name },
-            h(Icon, { name: 'folder', size: 10 }), h('span', null, spotProject.name))
-          : null)
-        : h('div', { className: 'wb-spot-body wb-spot-none' },
+      spotTotal
+        // key 挂在整列上：换一组就重挂载，滑入动画从头播，看着像列表往上走。
+        ? h('div', { className: 'wb-spot-rows', key: spotStart },
+          spotRows.map(todo => {
+            const project = todo.projectId ? projectMap.get(todo.projectId) : null
+            const overdue = spotOverdue(todo)
+            return h('button', {
+              key: todo.id,
+              className: 'wb-spot-row' + (overdue ? ' overdue' : ''),
+              title: [
+                todo.title,
+                project ? '项目：' + project.name : '未关联项目',
+                todo.due ? '到期：' + todo.due + '（' + dueLabel(todo.due) + '）' : '未设到期日',
+                ageLabel(todo.createdAt),
+              ].join('\n'),
+              onClick: () => jumpToTodo(todo),
+            },
+            h('span', { className: 'wb-spot-dot cat-' + (todo.category || 'maintenance') }),
+            h('span', { className: 'wb-spot-row-title' }, todo.title),
+            h('span', { className: 'wb-spot-row-due' + (overdue ? ' danger' : '') },
+              todo.due ? dueLabel(todo.due) : '无到期'))
+          }))
+        : h('div', { className: 'wb-spot-none' },
           h(Icon, { name: 'check', size: 14 }), '没有未完成的了，歇一会儿。'),
       // 进度条用 key 跟光标绑定：换一条就从头走，暂停则停在原地。
       h('div', { className: 'wb-spot-bar' },
         spotTotal > 1
           ? h('i', {
-            key: spotIndex,
+            key: spotStart,
             style: { animationPlayState: spotPaused ? 'paused' : 'running' },
           })
           : null))
@@ -2686,24 +2696,28 @@ window.__ModuleLoader__.load({
       .wb-spot-label { display: inline-flex; align-items: center; gap: 4px; color: var(--wb-violet); font-weight: 600; }
       .wb-spot-count { margin-left: auto; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
       .wb-spot-nav { display: flex; align-items: center; gap: 1px; }
-      .wb-spot-body {
-        flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: stretch;
-        border: 0; border-radius: 8px; background: transparent; padding: 2px 4px 4px; text-align: left;
-        font: inherit; color: inherit; cursor: pointer;
+      /* 一屏三条：每条只占一行，标题在可用宽度里省略，行高固定，卡片高度就不跳。 */
+      .wb-spot-rows { display: flex; flex-direction: column; gap: 1px; min-width: 0; animation: wb-spot-slide .34s ease-out; }
+      @keyframes wb-spot-slide { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+      .wb-spot-row {
+        display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px;
+        border: 0; border-radius: 6px; background: transparent; padding: 0 4px;
+        font: inherit; color: inherit; text-align: left; cursor: pointer;
       }
-      .wb-spot-body:hover { background: color-mix(in srgb, var(--wb-violet) 9%, transparent); }
-      .wb-spot-age { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--wb-faint); }
-      .wb-spot-flag { padding: 1px 5px; border-radius: 999px; font-size: 10px; color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 12%, transparent); }
-      /* 标题最多两行：轮动卡高度固定，行数一变整块会跳。 */
-      .wb-spot-title {
-        font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--wb-ink);
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      .wb-spot-row:hover { background: color-mix(in srgb, var(--wb-violet) 9%, transparent); }
+      /* 类型只用一个小圆点：这里一行就 24px，放整块 chip 会把标题挤没。 */
+      .wb-spot-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--wb-faint); }
+      .wb-spot-dot.requirement { background: var(--wb-accent); }
+      .wb-spot-dot.bug { background: var(--wb-danger); }
+      .wb-spot-dot.maintenance { background: color-mix(in srgb, var(--wb-faint) 70%, transparent); }
+      .wb-spot-row-title { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--wb-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .wb-spot-row.overdue .wb-spot-row-title { color: var(--wb-danger); }
+      .wb-spot-row-due { flex: 0 0 auto; font-size: 11px; color: var(--wb-faint); }
+      .wb-spot-row-due.danger { color: var(--wb-danger); }
+      .wb-spot-none {
+        display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px;
+        min-height: 64px; color: var(--wb-faint); font-size: 12px;
       }
-      .wb-spot-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; color: var(--wb-faint); }
-      .wb-spot-proj { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; color: var(--wb-faint); }
-      .wb-spot-proj span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-      .wb-spot-none { flex-direction: row; align-items: center; justify-content: center; gap: 6px; color: var(--wb-faint); font-size: 12px; cursor: default; }
-      .wb-spot-none:hover { background: transparent; }
       .wb-spot-bar { height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--wb-line) 70%, transparent); overflow: hidden; }
       .wb-spot-bar i { display: block; height: 100%; width: 100%; transform-origin: left center; background: var(--wb-violet); animation: wb-spot-run 5s linear forwards; }
       @keyframes wb-spot-run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -3186,7 +3200,7 @@ window.__ModuleLoader__.load({
         /* 窄屏上下摞起来：轮动卡不做侧栏，改成一条横条，别占掉半屏。 */
         .wb-top { grid-template-columns: minmax(0, 1fr); }
         .wb-spot { padding: 7px 9px 8px; }
-        .wb-spot-title { -webkit-line-clamp: 2; font-size: 12.5px; }
+        .wb-spot-row { height: 26px; }
         .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
         .wb-var-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
         .wb-var-sample { display: none; }
