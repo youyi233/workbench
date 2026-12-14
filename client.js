@@ -39,6 +39,9 @@ window.__ModuleLoader__.load({
       upload: 'M12 16V4M8 8l4-4 4 4M4 20h16',
       drive: 'M4 4h16v16H4zM9 4v16',
       chevron: 'M9 6l6 6-6 6',
+      chevronLeft: 'M15 6l-6 6 6 6',
+      pause: 'M9 5v14M15 5v14',
+      play: 'M7 5l12 7-12 7z',
       external: 'M14 4h6v6M20 4l-9.5 9.5M18 14v5.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19.5v-11A1.5 1.5 0 0 1 5.5 7H11',
       chart: 'M4 19V11M10 19V5M16 19v-5M20 19H3',
     }
@@ -232,6 +235,17 @@ window.__ModuleLoader__.load({
       const minute = String(date.getMinutes()).padStart(2, '0')
       const second = String(date.getSeconds()).padStart(2, '0')
       return hour + ':' + minute + ':' + second
+    }
+
+    // 轮动面板要说清「这条挂了多久」：待办越老越该被翻出来看。
+    function ageLabel(iso) {
+      if (!iso) return '未记录创建时间'
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return '未记录创建时间'
+      const days = Math.floor((Date.now() - date.getTime()) / 86400000)
+      if (days <= 0) return '今天创建'
+      if (days === 1) return '昨天创建'
+      return days + ' 天前创建'
     }
 
     function pathKey(value) {
@@ -1412,6 +1426,11 @@ window.__ModuleLoader__.load({
       // 右键菜单记坐标和待办 ID：位置要跟鼠标走，所以不能只存「打开没打开」。
       const [tagMenu, setTagMenu] = useState(null)
       const [tagOpen, setTagOpen] = useState(false)
+      // 右侧轮动面板：光标只记位置，按长度取模，列表变了也不会越界。
+      const [spotCursor, setSpotCursor] = useState(0)
+      const [spotPaused, setSpotPaused] = useState(false)
+      // 从轮动面板点进去的那条要滚到眼前闪一下，否则点完像没反应。
+      const [focusTodo, setFocusTodo] = useState('')
       const titleRef = useRef(null)
       const toastTimer = useRef(0)
       // setState 是异步的，连点两次时第二次点击拿到的 busy 还是 false。
@@ -1532,6 +1551,67 @@ window.__ModuleLoader__.load({
           .toLowerCase()
           .includes(needle)
       }), [projects, projectStatus, needle])
+
+      // 轮动只跟「全部未完成」有关，不跟着筛选走：筛出来只剩 0 条时它不该空着。
+      // 按创建时间从老到新排，最久没动的那条最先露脸。
+      const spotTodos = useMemo(() => todos
+        .filter(todo => !todo.done)
+        .slice()
+        .sort((a, b) => {
+          const left = String(a.createdAt || '')
+          const right = String(b.createdAt || '')
+          if (left === right) return String(a.id).localeCompare(String(b.id))
+          return left < right ? -1 : 1
+        }), [todos])
+
+      const spotTotal = spotTodos.length
+      // 列表缩短后 cursor 可能越界，取模而不是再写一遍 state。
+      const spotIndex = spotTotal ? spotCursor % spotTotal : 0
+      const spotTodo = spotTotal ? spotTodos[spotIndex] : null
+
+      const stepSpot = useCallback(delta => {
+        setSpotCursor(current => current + delta)
+      }, [])
+
+      useEffect(() => {
+        if (spotPaused || spotTotal <= 1) return
+        const timer = window.setInterval(() => {
+          // 窗口在后台时别偷偷翻页：回来看到的一直是最新那条才符合直觉。
+          if (typeof document !== 'undefined' && document.hidden) return
+          setSpotCursor(current => current + 1)
+        }, 5000)
+        return () => window.clearInterval(timer)
+      }, [spotPaused, spotTotal])
+
+      // 点轮动面板：先回到「未完成」并清掉所有筛选，再滚到那张卡闪一下。
+      const jumpToTodo = useCallback(todo => {
+        if (!todo) return
+        setTab('todos')
+        setFilter('open')
+        setQuery('')
+        setCategoryFilter('')
+        setProjectFilter('')
+        setFocusTodo(todo.id)
+      }, [])
+
+      useEffect(() => {
+        if (!focusTodo) return
+        const timer = window.setTimeout(() => {
+          const node = typeof document !== 'undefined'
+            ? document.querySelector('[data-todo-id="' + focusTodo + '"]')
+            : null
+          // jsdom 里没有 scrollIntoView，有则滚、没有就只闪一下。
+          if (node && typeof node.scrollIntoView === 'function') {
+            node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          }
+          if (node) {
+            node.classList.add('wb-todo-flash')
+            window.setTimeout(() => node.classList.remove('wb-todo-flash'), 1700)
+          }
+          setFocusTodo('')
+        }, 80)
+        return () => window.clearTimeout(timer)
+      }, [focusTodo, visibleTodos])
 
       const addTodo = async () => {
         const title = composer.title.trim()
@@ -1987,6 +2067,69 @@ window.__ModuleLoader__.load({
           ? h('p', { className: 'wb-compose-hint' }, '需求类待办需要同时填写工时和到期时间，填完才能保存。')
           : null)
 
+      // 右侧轮动卡：按创建时间把未完成的待办一条条翻出来，免得老任务一直沉在底下。
+      // 鼠标悬停即暂停——盯着某条看的时候不该被换掉。
+      const spotProject = spotTodo && spotTodo.projectId ? projectMap.get(spotTodo.projectId) : null
+      const spotOverdue = Boolean(spotTodo && spotTodo.due && spotTodo.due < todayKey())
+      const spotCard = h('div', {
+        className: 'wb-spot' + (spotTodo ? '' : ' empty') + (spotPaused ? ' paused' : ''),
+        onMouseEnter: () => setSpotPaused(true),
+        onMouseLeave: () => setSpotPaused(false),
+      },
+      h('div', { className: 'wb-spot-head' },
+        h('span', { className: 'wb-spot-label' }, h(Icon, { name: 'clock', size: 12 }), '未完成轮动'),
+        h('span', { className: 'wb-spot-count' }, spotTotal ? (spotIndex + 1) + ' / ' + spotTotal : '0 条'),
+        spotTotal > 1
+          ? h('div', { className: 'wb-spot-nav' },
+            h('button', {
+              className: 'wb-icon-btn tiny',
+              title: '上一条',
+              onClick: () => stepSpot(-1),
+            }, h(Icon, { name: 'chevronLeft', size: 12 })),
+            h('button', {
+              className: 'wb-icon-btn tiny',
+              title: spotPaused ? '继续轮动' : '暂停轮动',
+              onClick: () => setSpotPaused(!spotPaused),
+            }, h(Icon, { name: spotPaused ? 'play' : 'pause', size: 11 })),
+            h('button', {
+              className: 'wb-icon-btn tiny',
+              title: '下一条',
+              onClick: () => stepSpot(1),
+            }, h(Icon, { name: 'chevron', size: 12 })))
+          : null),
+      spotTodo
+        ? h('button', {
+          className: 'wb-spot-body',
+          title: '点这里跳到底下这张卡片',
+          onClick: () => jumpToTodo(spotTodo),
+        },
+        h('div', { className: 'wb-spot-age' }, ageLabel(spotTodo.createdAt),
+          spotOverdue ? h('span', { className: 'wb-spot-flag' }, '已逾期') : null),
+        h('div', { className: 'wb-spot-title' }, spotTodo.title),
+        h('div', { className: 'wb-spot-meta' },
+          h('span', { className: 'wb-chip wb-cat ' + (spotTodo.category || 'maintenance') },
+            CATEGORY_SHORT[spotTodo.category] || '维护'),
+          spotTodo.due
+            ? h('span', { className: 'wb-chip' + (spotOverdue ? ' danger' : '') }, dueLabel(spotTodo.due))
+            : null,
+          spotTodo.hours > 0 ? h('span', { className: 'wb-chip' }, spotTodo.hours + 'h') : null),
+        // 项目名单独一行且只占一行：长项目名在这里省略，靠 title 看全，
+        // 不然它会把到期/工时挤到第二行，卡片高度跟着变。
+        spotProject
+          ? h('div', { className: 'wb-spot-proj', title: spotProject.name },
+            h(Icon, { name: 'folder', size: 10 }), h('span', null, spotProject.name))
+          : null)
+        : h('div', { className: 'wb-spot-body wb-spot-none' },
+          h(Icon, { name: 'check', size: 14 }), '没有未完成的了，歇一会儿。'),
+      // 进度条用 key 跟光标绑定：换一条就从头走，暂停则停在原地。
+      h('div', { className: 'wb-spot-bar' },
+        spotTotal > 1
+          ? h('i', {
+            key: spotIndex,
+            style: { animationPlayState: spotPaused ? 'paused' : 'running' },
+          })
+          : null))
+
       const todoRow = todo => {
         const overdue = !todo.done && todo.due && todo.due < todayKey()
         const project = todo.projectId ? projectMap.get(todo.projectId) : null
@@ -2006,6 +2149,8 @@ window.__ModuleLoader__.load({
 
         return h('div', {
           key: todo.id,
+          // 轮动面板点进来时要靠这个找到具体那张卡，别用下标（筛选一变就对不上）。
+          'data-todo-id': todo.id,
           className: 'wb-todo wb-card cat-' + (todo.category || 'maintenance')
             + (todo.done ? ' done' : '') + (overdue ? ' overdue' : ''),
           // 右键弹标签菜单：标签是「走到哪一步」，改动比编辑整条待办频繁得多，
@@ -2296,7 +2441,7 @@ window.__ModuleLoader__.load({
             ? h(Empty, { icon: 'clock', title: busy ? '正在读取工作台…' : '还没有读取到数据', hint: error || '' })
             : (tab === 'todos'
               ? h('div', { className: 'wb-pane' },
-                composerBar,
+                h('div', { className: 'wb-top' }, composerBar, spotCard),
                 hoursPanel,
                 filterBar,
                 h('div', { className: 'wb-list-head' },
@@ -2518,11 +2663,57 @@ window.__ModuleLoader__.load({
       .wb-hours { width: 96px; }
       .wb-input.need { border-color: color-mix(in srgb, var(--wb-warn) 55%, transparent); background: color-mix(in srgb, var(--wb-warn) 6%, transparent); }
 
-      .wb-composer { border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-      .wb-composer-title { border: 0; background: transparent; padding: 4px 6px; font-size: 14px; }
+      .wb-composer { border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-raised); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .wb-composer-title { border: 0; background: transparent; padding: 2px 6px; font-size: 13.5px; }
       .wb-composer-title:focus { box-shadow: none; }
-      .wb-composer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .wb-composer-row .wb-btn { margin-left: auto; }
+      .wb-composer-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .wb-composer-row .wb-input { padding: 5px 8px; font-size: 12px; }
+      .wb-composer-row .wb-date { width: 130px; }
+      .wb-composer-row .wb-hours { width: 82px; }
+      .wb-composer-row .wb-select-cat { min-width: 82px; }
+      .wb-composer-row .wb-btn { margin-left: auto; height: 28px; padding: 0 10px; }
+
+      /* 录入区左边收窄，右边腾出一条轮动带：老任务不再只靠往下翻才看得见。 */
+      /* 两块各自按内容高度排，不互相拉高——录入框被撑成一大块空白很难看。 */
+      .wb-top { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 10px; align-items: start; }
+      .wb-spot {
+        position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+        border: 1px solid var(--wb-line); border-radius: 12px; padding: 8px 10px 10px;
+        background: linear-gradient(180deg, color-mix(in srgb, var(--wb-violet) 7%, var(--wb-raised)), var(--wb-raised));
+      }
+      .wb-spot.paused { background: var(--wb-raised); }
+      .wb-spot-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--wb-faint); }
+      .wb-spot-label { display: inline-flex; align-items: center; gap: 4px; color: var(--wb-violet); font-weight: 600; }
+      .wb-spot-count { margin-left: auto; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+      .wb-spot-nav { display: flex; align-items: center; gap: 1px; }
+      .wb-spot-body {
+        flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: stretch;
+        border: 0; border-radius: 8px; background: transparent; padding: 2px 4px 4px; text-align: left;
+        font: inherit; color: inherit; cursor: pointer;
+      }
+      .wb-spot-body:hover { background: color-mix(in srgb, var(--wb-violet) 9%, transparent); }
+      .wb-spot-age { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--wb-faint); }
+      .wb-spot-flag { padding: 1px 5px; border-radius: 999px; font-size: 10px; color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 12%, transparent); }
+      /* 标题最多两行：轮动卡高度固定，行数一变整块会跳。 */
+      .wb-spot-title {
+        font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--wb-ink);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      .wb-spot-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; color: var(--wb-faint); }
+      .wb-spot-proj { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; color: var(--wb-faint); }
+      .wb-spot-proj span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .wb-spot-none { flex-direction: row; align-items: center; justify-content: center; gap: 6px; color: var(--wb-faint); font-size: 12px; cursor: default; }
+      .wb-spot-none:hover { background: transparent; }
+      .wb-spot-bar { height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--wb-line) 70%, transparent); overflow: hidden; }
+      .wb-spot-bar i { display: block; height: 100%; width: 100%; transform-origin: left center; background: var(--wb-violet); animation: wb-spot-run 5s linear forwards; }
+      @keyframes wb-spot-run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+      /* 从轮动面板跳过来的那张卡闪一下，让人确认「跳到的就是这条」。 */
+      .wb-todo-flash { animation: wb-todo-flash 1.6s ease-out; }
+      @keyframes wb-todo-flash {
+        0%, 55% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-violet) 65%, transparent); }
+        100% { box-shadow: 0 0 0 2px transparent; }
+      }
       .wb-compose-hint { margin: -2px 2px 0; font-size: 11.5px; color: var(--wb-warn); }
 
       .wb-list-head { display: flex; align-items: center; gap: 10px; color: var(--wb-faint); font-size: 12px; }
@@ -2992,6 +3183,10 @@ window.__ModuleLoader__.load({
         .wb-hours-cell em { font-size: 10.5px; }
         .wb-select-wide { max-width: none; }
         .wb-composer-row .wb-btn { margin-left: 0; width: 100%; justify-content: center; }
+        /* 窄屏上下摞起来：轮动卡不做侧栏，改成一条横条，别占掉半屏。 */
+        .wb-top { grid-template-columns: minmax(0, 1fr); }
+        .wb-spot { padding: 7px 9px 8px; }
+        .wb-spot-title { -webkit-line-clamp: 2; font-size: 12.5px; }
         .wb-seg-block .wb-seg-item { font-size: 11px; padding: 5px 4px; gap: 3px; }
         .wb-var-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
         .wb-var-sample { display: none; }
