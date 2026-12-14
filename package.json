@@ -1,6 +1,6 @@
 {
   "name": "dsh-workbench",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "description": "A DSH workbench for hand-written todos and projects, where every project can link to DSH workspaces and stay in sync with them.",
   "type": "module",
   "license": "MIT",

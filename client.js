@@ -44,9 +44,13 @@ window.__ModuleLoader__.load({
       play: 'M7 5l12 7-12 7z',
       external: 'M14 4h6v6M20 4l-9.5 9.5M18 14v5.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19.5v-11A1.5 1.5 0 0 1 5.5 7H11',
       chart: 'M4 19V11M10 19V5M16 19v-5M20 19H3',
+      flag: 'M6 3v18M6 4.5h11.5l-2 4.25 2 4.25H6',
     }
 
     const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
+    const PRIORITY_ORDER = ['high', 'normal', 'low']
+    // 菜单里给一句话解释：光写「高/中/低」会让人猜排序规则（是不是按到期排？）。
+    const PRIORITY_HINT = { high: '最先做', normal: '常规', low: '有空再说' }
     // 轮动卡一屏显示几条：三条正好一眼扫完，再多就顶到录入框下面去了。
     const SPOT_ROWS = 3
     const CATEGORY_ORDER = ['requirement', 'bug', 'maintenance']
@@ -1427,6 +1431,8 @@ window.__ModuleLoader__.load({
       const [toast, setToast] = useState(null)
       // 右键菜单记坐标和待办 ID：位置要跟鼠标走，所以不能只存「打开没打开」。
       const [tagMenu, setTagMenu] = useState(null)
+      // 点卡片上的「优先级」弹的小菜单：改优先级比编辑整条待办频繁，值得两步内改完。
+      const [priorityMenu, setPriorityMenu] = useState(null)
       const [tagOpen, setTagOpen] = useState(false)
       // 右侧轮动面板：光标只记位置，按长度取模，列表变了也不会越界。
       const [spotCursor, setSpotCursor] = useState(0)
@@ -1814,6 +1820,13 @@ window.__ModuleLoader__.load({
 
       const openTagMenu = (todo, x, y) => setTagMenu({ todoId: todo.id, x, y })
 
+      // 优先级菜单贴着那颗 chip 往下挂。用视口坐标（position: fixed 层），
+      // 比让它跟随卡片流式布局简单，卡片滚走时菜单也不会被裁掉。
+      const openPriorityMenu = (todo, event) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setPriorityMenu({ todoId: todo.id, x: rect.left, y: rect.bottom + 4 })
+      }
+
       // 菜单点外部或按 Esc 关掉；不挂文档级 click 监听是为了不误伤卡片本身的点击。
       useEffect(() => {
         if (!tagMenu) return undefined
@@ -1823,6 +1836,23 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
       }, [tagMenu])
+
+      useEffect(() => {
+        if (!priorityMenu) return undefined
+        const onKey = event => {
+          if (event.key === 'Escape') setPriorityMenu(null)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [priorityMenu])
+
+      // 选完就提交并关菜单：这是单选不是多选，留着反而挡视线。
+      const setTodoPriority = async (todoId, priority) => {
+        setPriorityMenu(null)
+        const live = todos.find(item => item.id === todoId)
+        if (live && (live.priority || 'normal') === priority) return
+        await act('/todo/update', { id: todoId, priority }, '优先级已改为' + (PRIORITY_LABEL[priority] || '中'))
+      }
 
       // 勾一个标签就提交一次：菜单不关，可以连着点好几个。
       const toggleTodoTag = async (todo, tag) => {
@@ -2205,7 +2235,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'wb-meta' },
             h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
               CATEGORY_SHORT[todo.category] || '维护'),
-            h('span', { className: 'wb-chip wb-priority ' + (todo.priority || 'normal') }, '优先级 ' + (PRIORITY_LABEL[todo.priority] || '中')),
+            // 优先级点一下就地改：三个值之间的切换远比进编辑框频繁。
+            h('button', {
+              className: 'wb-chip wb-priority wb-chip-btn ' + (todo.priority || 'normal')
+                + (priorityMenu && priorityMenu.todoId === todo.id ? ' open' : ''),
+              title: '点击改优先级（当前' + (PRIORITY_LABEL[todo.priority] || '中') + '）',
+              'aria-haspopup': 'menu',
+              disabled: busy,
+              onClick: event => openPriorityMenu(todo, event),
+            }, '优先级 ' + (PRIORITY_LABEL[todo.priority] || '中'),
+            h(Icon, { name: 'chevron', size: 10, className: 'wb-chip-caret' })),
             todo.category === 'requirement' && todo.hours > 0
               ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
               : null,
@@ -2396,6 +2435,43 @@ window.__ModuleLoader__.load({
         }, Icon({ name: 'settings', size: 12 }), h('span', { className: 'wb-menu-text' }, '维护标签…'))))
         : null
 
+      const priorityTodo = priorityMenu ? todos.find(todo => todo.id === priorityMenu.todoId) || null : null
+
+      // 优先级菜单：三个单选项，当前值打勾。高度固定，直接贴着 chip 挂。
+      const priorityMenuNode = priorityTodo
+        ? h('div', {
+          className: 'wb-menu-layer',
+          onMouseDown: event => {
+            if (event.target === event.currentTarget) setPriorityMenu(null)
+          },
+        },
+        h('div', {
+          className: 'wb-menu wb-menu-narrow',
+          role: 'menu',
+          'aria-label': '改这条待办的优先级',
+          style: {
+            left: Math.max(8, Math.min(priorityMenu.x, window.innerWidth - 176)) + 'px',
+            top: Math.max(8, Math.min(priorityMenu.y, window.innerHeight - 130)) + 'px',
+          },
+        },
+        h('div', { className: 'wb-menu-head' }, h(Icon, { name: 'flag', size: 11 }), '优先级'),
+        PRIORITY_ORDER.map(id => {
+          const on = (priorityTodo.priority || 'normal') === id
+          return h('button', {
+            key: id,
+            className: 'wb-menu-item wb-priority-opt ' + id + (on ? ' on' : ''),
+            role: 'menuitemradio',
+            'aria-checked': on,
+            title: '改成' + PRIORITY_LABEL[id] + '优先级',
+            onClick: () => setTodoPriority(priorityTodo.id, id),
+          },
+          h('span', { className: 'wb-menu-check' }, on ? h(Icon, { name: 'check', size: 11 }) : null),
+          h('i', { className: 'wb-priority-dot ' + id }),
+          h('span', { className: 'wb-menu-text' }, PRIORITY_LABEL[id]),
+          h('span', { className: 'wb-priority-hint' }, PRIORITY_HINT[id]))
+        })))
+        : null
+
       return h('div', { className: 'wb-root' },
         h('header', { className: 'wb-head' },
           h('div', { className: 'wb-head-main' },
@@ -2527,6 +2603,7 @@ window.__ModuleLoader__.load({
         }) : null,
 
         tagMenuNode,
+        priorityMenuNode,
 
         toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
     }
@@ -2947,6 +3024,26 @@ window.__ModuleLoader__.load({
       .wb-priority.high { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
       .wb-priority.normal { color: var(--wb-faint); }
       .wb-priority.low { color: var(--wb-faint); opacity: .85; }
+      /* 「优先级」这颗 chip 是个按钮：hover 才有边框加深 + 小箭头露出来，
+         平时看着仍是一颗普通 chip，不跟旁边的类型/工时抢注意力。 */
+      .wb-chip-btn {
+        font: inherit; cursor: pointer; appearance: none;
+        transition: border-color .12s, color .12s, background .12s;
+      }
+      .wb-chip-btn:hover { border-color: var(--wb-line-strong); color: var(--wb-ink); background: var(--wb-surface); }
+      .wb-chip-btn:hover .wb-chip-caret { opacity: .9; }
+      .wb-chip-btn.open { border-color: var(--wb-accent); color: var(--wb-accent); }
+      .wb-chip-btn:disabled { cursor: default; opacity: .6; }
+      .wb-chip-caret { opacity: .45; transform: rotate(90deg); flex: none; }
+      .wb-chip-btn.open .wb-chip-caret { transform: rotate(-90deg); opacity: .9; }
+      /* 优先级下拉：比右键标签菜单窄，三项都很短。 */
+      .wb-menu.wb-menu-narrow { min-width: 168px; max-width: 190px; }
+      .wb-priority-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+      .wb-priority-dot.high { background: var(--wb-danger); }
+      .wb-priority-dot.normal { background: var(--wb-accent); }
+      .wb-priority-dot.low { background: var(--wb-faint); opacity: .6; }
+      .wb-priority-opt.high .wb-menu-text { color: var(--wb-danger); }
+      .wb-priority-hint { margin-left: auto; font-size: 10.5px; color: var(--wb-faint); flex: none; }
       /* 需求用主色、BUG 用告警红、日常维护保持中性，扫一眼就能分类。 */
       .wb-cat.requirement { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 32%, transparent); background: var(--wb-accent-soft); }
       .wb-cat.bug { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 32%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }
