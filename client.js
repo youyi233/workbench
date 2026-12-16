@@ -70,6 +70,31 @@ window.__ModuleLoader__.load({
       if (PRIORITY_ORDER.includes(text)) return text
       return PRIORITY_ALIAS[text] || DEFAULT_PRIORITY
     }
+    // 处理时长分级：到 3 / 7 / 15 / 30 天各升一档，越久标记越重。
+    const AGE_TIERS = [
+      { key: 'm1', days: 30, label: '超 1 个月' },
+      { key: 'd15', days: 15, label: '超 15 天' },
+      { key: 'd7', days: 7, label: '超 7 天' },
+      { key: 'd3', days: 3, label: '超 3 天' },
+    ]
+    function ageTier(days) {
+      if (days === null) return null
+      return AGE_TIERS.find(tier => days >= tier.days) || null
+    }
+    // 处理时长 = 创建到完成（已完成）或到此刻（未完成）的天数。
+    // 老数据可能没有创建时间或完成时间，算不了就不显示，不瞎猜。
+    function handleDays(todo) {
+      if (!todo.createdAt) return null
+      const start = new Date(todo.createdAt).getTime()
+      if (Number.isNaN(start)) return null
+      let end = Date.now()
+      if (todo.done) {
+        if (!todo.doneAt) return null
+        end = new Date(todo.doneAt).getTime()
+        if (Number.isNaN(end)) return null
+      }
+      return Math.max(0, Math.floor((end - start) / 86400000))
+    }
     // 轮动卡一屏显示几条：三条正好一眼扫完，再多就顶到录入框下面去了。
     const SPOT_ROWS = 3
     const CATEGORY_ORDER = ['requirement', 'bug', 'maintenance']
@@ -2194,6 +2219,8 @@ window.__ModuleLoader__.load({
 
       const todoRow = todo => {
         const overdue = !todo.done && todo.due && todo.due < todayKey()
+        const age = handleDays(todo)
+        const tier = ageTier(age)
         const project = todo.projectId ? projectMap.get(todo.projectId) : null
         const armedRow = armed === 'todo:' + todo.id
 
@@ -2277,6 +2304,17 @@ window.__ModuleLoader__.load({
               todo.done
                 ? String(todo.due).slice(5).replace('-', '/') + ' 到期'
                 : dueLabel(todo.due)) : null,
+            // 处理时长：从创建算到完成/现在；超过 3 / 7 / 15 / 30 天升级标记。
+            age === null ? null : h('span', {
+              className: 'wb-chip wb-age-chip' + (tier ? ' marked ' + tier.key : ''),
+              title: todo.done
+                ? '处理时长：' + shortTime(todo.createdAt) + ' 创建 → ' + shortTime(todo.doneAt)
+                  + ' 完成，共 ' + age + ' 天' + (tier ? '（' + tier.label + '）' : '')
+                : '处理时长：' + shortTime(todo.createdAt) + ' 创建至今 ' + age + ' 天'
+                  + (tier ? '（' + tier.label + '）' : ''),
+            },
+            h(Icon, { name: tier ? 'alert' : 'clock', size: 11 }),
+            '处理 ' + (age === 0 ? '不足 1 天' : age + ' 天') + (tier ? ' · ' + tier.label : '')),
             // 完成时间记在数据里，卡片上直接给出来：周报的对账口径就是它。
             todo.done
               ? h('span', {
@@ -3044,6 +3082,14 @@ window.__ModuleLoader__.load({
       .wb-var-sample { font-size: 11px; color: var(--wb-faint); opacity: .8; white-space: nowrap; }
       .wb-chip.danger, .wb-chip-ws.danger { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 40%, transparent); background: color-mix(in srgb, var(--wb-danger) 8%, transparent); }
       .wb-chip.warn, .wb-chip-ws.warn { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
+      /* 处理时长：未超线保持普通 chip；3/7/15/30 天逐级升级，越久越醒目。 */
+      .wb-age-chip { font-variant-numeric: tabular-nums; }
+      .wb-age-chip.marked { font-weight: 600; }
+      .wb-age-chip.d3 { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 42%, transparent); background: color-mix(in srgb, var(--wb-warn) 10%, transparent); }
+      .wb-age-chip.d7 { color: color-mix(in srgb, var(--wb-danger) 55%, var(--wb-warn)); border-color: color-mix(in srgb, var(--wb-danger) 44%, var(--wb-warn) 24%, transparent); background: color-mix(in srgb, var(--wb-danger) 24%, var(--wb-warn) 12%, transparent); }
+      .wb-age-chip.d15 { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 55%, transparent); background: color-mix(in srgb, var(--wb-danger) 14%, transparent); }
+      .wb-age-chip.m1 { color: #fff; border-color: var(--wb-danger); background: var(--wb-danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-danger) 22%, transparent); }
+      .wb-todo.done .wb-age-chip { opacity: .78; }
       .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }
       .wb-chip-link { color: var(--wb-accent); border-color: var(--wb-accent-soft); background: var(--wb-accent-soft); }
       .wb-priority.p1, .wb-priority.p2 { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
