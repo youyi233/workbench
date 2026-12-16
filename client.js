@@ -47,10 +47,29 @@ window.__ModuleLoader__.load({
       flag: 'M6 3v18M6 4.5h11.5l-2 4.25 2 4.25H6',
     }
 
-    const PRIORITY_LABEL = { high: '高', normal: '中', low: '低' }
-    const PRIORITY_ORDER = ['high', 'normal', 'low']
-    // 菜单里给一句话解释：光写「高/中/低」会让人猜排序规则（是不是按到期排？）。
-    const PRIORITY_HINT = { high: '最先做', normal: '常规', low: '有空再说' }
+    // 10 档优先级：p1 最高、p10 最低，默认 p5（中）。
+    const PRIORITY_ORDER = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10']
+    const DEFAULT_PRIORITY = 'p5'
+    const PRIORITY_LABEL = {
+      p1: 'P1', p2: 'P2', p3: 'P3', p4: 'P4', p5: 'P5',
+      p6: 'P6', p7: 'P7', p8: 'P8', p9: 'P9', p10: 'P10',
+    }
+    const PRIORITY_NAME = {
+      p1: '最高', p2: '很高', p3: '高', p4: '偏高', p5: '中',
+      p6: '偏低', p7: '低', p8: '较低', p9: '很低', p10: '最低',
+    }
+    // 菜单里给一句话解释：光写「P1…P10」会让人猜怎么用。
+    const PRIORITY_HINT = {
+      p1: '立刻做', p2: '今天优先', p3: '优先排', p4: '本周重点', p5: '常规',
+      p6: '可排后', p7: '不着急', p8: '有空再做', p9: '缓一缓', p10: '备选',
+    }
+    // 老数据里的三档按锚点换算：高=最高、中=中位、低=最低。
+    const PRIORITY_ALIAS = { high: 'p1', normal: 'p5', low: 'p10' }
+    function priorityId(value) {
+      const text = String(value || '').trim().toLowerCase()
+      if (PRIORITY_ORDER.includes(text)) return text
+      return PRIORITY_ALIAS[text] || DEFAULT_PRIORITY
+    }
     // 轮动卡一屏显示几条：三条正好一眼扫完，再多就顶到录入框下面去了。
     const SPOT_ROWS = 3
     const CATEGORY_ORDER = ['requirement', 'bug', 'maintenance']
@@ -321,9 +340,10 @@ window.__ModuleLoader__.load({
             h('span', null, '优先级'),
             h('select', {
               className: 'wb-input',
-              value: draft.priority,
+              value: priorityId(draft.priority),
               onChange: event => set({ priority: event.target.value }),
-            }, h('option', { value: 'high' }, '高'), h('option', { value: 'normal' }, '中'), h('option', { value: 'low' }, '低'))),
+            }, PRIORITY_ORDER.map(id => h('option', { key: id, value: id },
+              PRIORITY_LABEL[id] + ' ' + PRIORITY_NAME[id])))),
           h('label', { className: 'wb-field' },
             h('span', null, needSchedule ? '到期时间（必填）' : '截止日期'),
             h('input', {
@@ -1417,7 +1437,7 @@ window.__ModuleLoader__.load({
       const [composer, setComposer] = useState({
         title: '',
         category: 'maintenance',
-        priority: 'normal',
+        priority: DEFAULT_PRIORITY,
         hours: '',
         due: '',
         projectId: '',
@@ -1645,7 +1665,7 @@ window.__ModuleLoader__.load({
         const data = await act('/todo/create', {
           title,
           category: composer.category,
-          priority: composer.priority,
+          priority: priorityId(composer.priority),
           hours: composer.hours === '' ? 0 : Number(composer.hours),
           due: composer.due,
           projectId: composer.projectId,
@@ -1661,7 +1681,7 @@ window.__ModuleLoader__.load({
           title: todo.title,
           note: todo.note || '',
           category: todo.category || 'maintenance',
-          priority: todo.priority || 'normal',
+          priority: priorityId(todo.priority),
           hours: todo.hours ? String(todo.hours) : '',
           due: todo.due || '',
           projectId: todo.projectId || '',
@@ -1849,9 +1869,10 @@ window.__ModuleLoader__.load({
       // 选完就提交并关菜单：这是单选不是多选，留着反而挡视线。
       const setTodoPriority = async (todoId, priority) => {
         setPriorityMenu(null)
+        const next = priorityId(priority)
         const live = todos.find(item => item.id === todoId)
-        if (live && (live.priority || 'normal') === priority) return
-        await act('/todo/update', { id: todoId, priority }, '优先级已改为' + (PRIORITY_LABEL[priority] || '中'))
+        if (live && priorityId(live.priority) === next) return
+        await act('/todo/update', { id: todoId, priority: next }, '优先级已改为' + PRIORITY_LABEL[next])
       }
 
       // 勾一个标签就提交一次：菜单不关，可以连着点好几个。
@@ -2063,11 +2084,12 @@ window.__ModuleLoader__.load({
             onChange: event => setComposer(current => ({ ...current, category: event.target.value })),
           }, CATEGORY_ORDER.map(id => h('option', { key: id, value: id }, CATEGORY_LABEL[id]))),
           h('select', {
-            className: 'wb-input wb-select',
-            value: composer.priority,
-            title: '优先级',
+            className: 'wb-input wb-select wb-select-pri',
+            value: priorityId(composer.priority),
+            title: '优先级（P1 最高 … P10 最低）',
             onChange: event => setComposer(current => ({ ...current, priority: event.target.value })),
-          }, h('option', { value: 'high' }, '高优先'), h('option', { value: 'normal' }, '普通'), h('option', { value: 'low' }, '低优先')),
+          }, PRIORITY_ORDER.map(id => h('option', { key: id, value: id },
+            PRIORITY_LABEL[id] + ' ' + PRIORITY_NAME[id]))),
           h('input', {
             className: 'wb-input wb-date' + (composer.category === 'requirement' && !composer.due ? ' need' : ''),
             type: 'date',
@@ -2235,15 +2257,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'wb-meta' },
             h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
               CATEGORY_SHORT[todo.category] || '维护'),
-            // 优先级点一下就地改：三个值之间的切换远比进编辑框频繁。
+            // 优先级点一下就地改：十档之间的切换远比进编辑框频繁。
             h('button', {
-              className: 'wb-chip wb-priority wb-chip-btn ' + (todo.priority || 'normal')
+              className: 'wb-chip wb-priority wb-chip-btn ' + priorityId(todo.priority)
                 + (priorityMenu && priorityMenu.todoId === todo.id ? ' open' : ''),
-              title: '点击改优先级（当前' + (PRIORITY_LABEL[todo.priority] || '中') + '）',
+              title: '点击改优先级（当前 ' + PRIORITY_LABEL[priorityId(todo.priority)]
+                + ' ' + PRIORITY_NAME[priorityId(todo.priority)] + '）',
               'aria-haspopup': 'menu',
               disabled: busy,
               onClick: event => openPriorityMenu(todo, event),
-            }, '优先级 ' + (PRIORITY_LABEL[todo.priority] || '中'),
+            }, '优先级 ' + PRIORITY_LABEL[priorityId(todo.priority)],
             h(Icon, { name: 'chevron', size: 10, className: 'wb-chip-caret' })),
             todo.category === 'requirement' && todo.hours > 0
               ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
@@ -2437,7 +2460,7 @@ window.__ModuleLoader__.load({
 
       const priorityTodo = priorityMenu ? todos.find(todo => todo.id === priorityMenu.todoId) || null : null
 
-      // 优先级菜单：三个单选项，当前值打勾。高度固定，直接贴着 chip 挂。
+      // 优先级菜单：十个单选项，当前值打勾。高度固定（约 330px），贴着 chip 挂并做视口内收。
       const priorityMenuNode = priorityTodo
         ? h('div', {
           className: 'wb-menu-layer',
@@ -2446,28 +2469,28 @@ window.__ModuleLoader__.load({
           },
         },
         h('div', {
-          className: 'wb-menu wb-menu-narrow',
+          className: 'wb-menu wb-menu-narrow wb-menu-priority',
           role: 'menu',
           'aria-label': '改这条待办的优先级',
           style: {
-            left: Math.max(8, Math.min(priorityMenu.x, window.innerWidth - 176)) + 'px',
-            top: Math.max(8, Math.min(priorityMenu.y, window.innerHeight - 130)) + 'px',
+            left: Math.max(8, Math.min(priorityMenu.x, window.innerWidth - 212)) + 'px',
+            top: Math.max(8, Math.min(priorityMenu.y, window.innerHeight - 336)) + 'px',
           },
         },
         h('div', { className: 'wb-menu-head' }, h(Icon, { name: 'flag', size: 11 }), '优先级'),
         PRIORITY_ORDER.map(id => {
-          const on = (priorityTodo.priority || 'normal') === id
+          const on = priorityId(priorityTodo.priority) === id
           return h('button', {
             key: id,
             className: 'wb-menu-item wb-priority-opt ' + id + (on ? ' on' : ''),
             role: 'menuitemradio',
             'aria-checked': on,
-            title: '改成' + PRIORITY_LABEL[id] + '优先级',
+            title: '改成 ' + PRIORITY_LABEL[id] + '（' + PRIORITY_NAME[id] + '）',
             onClick: () => setTodoPriority(priorityTodo.id, id),
           },
           h('span', { className: 'wb-menu-check' }, on ? h(Icon, { name: 'check', size: 11 }) : null),
           h('i', { className: 'wb-priority-dot ' + id }),
-          h('span', { className: 'wb-menu-text' }, PRIORITY_LABEL[id]),
+          h('span', { className: 'wb-menu-text' }, PRIORITY_LABEL[id] + ' ' + PRIORITY_NAME[id]),
           h('span', { className: 'wb-priority-hint' }, PRIORITY_HINT[id]))
         })))
         : null
@@ -2746,6 +2769,7 @@ window.__ModuleLoader__.load({
       .wb-select { padding-right: 6px; }
       .wb-select-wide { max-width: 220px; }
       .wb-select-cat { min-width: 92px; }
+      .wb-select-pri { min-width: 92px; }
       .wb-date { width: 140px; }
       .wb-hours { width: 96px; }
       .wb-input.need { border-color: color-mix(in srgb, var(--wb-warn) 55%, transparent); background: color-mix(in srgb, var(--wb-warn) 6%, transparent); }
@@ -2758,6 +2782,7 @@ window.__ModuleLoader__.load({
       .wb-composer-row .wb-date { width: 130px; }
       .wb-composer-row .wb-hours { width: 82px; }
       .wb-composer-row .wb-select-cat { min-width: 82px; }
+      .wb-composer-row .wb-select-pri { min-width: 88px; }
       .wb-composer-row .wb-btn { margin-left: auto; height: 28px; padding: 0 10px; }
 
       /* 录入区左边收窄，右边腾出一条轮动带：老任务不再只靠往下翻才看得见。 */
@@ -3021,9 +3046,10 @@ window.__ModuleLoader__.load({
       .wb-chip.warn, .wb-chip-ws.warn { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 40%, transparent); background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
       .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }
       .wb-chip-link { color: var(--wb-accent); border-color: var(--wb-accent-soft); background: var(--wb-accent-soft); }
-      .wb-priority.high { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
-      .wb-priority.normal { color: var(--wb-faint); }
-      .wb-priority.low { color: var(--wb-faint); opacity: .85; }
+      .wb-priority.p1, .wb-priority.p2 { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
+      .wb-priority.p3, .wb-priority.p4 { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 30%, transparent); }
+      .wb-priority.p5 { color: var(--wb-faint); }
+      .wb-priority.p6, .wb-priority.p7, .wb-priority.p8, .wb-priority.p9, .wb-priority.p10 { color: var(--wb-faint); opacity: .85; }
       /* 「优先级」这颗 chip 是个按钮：hover 才有边框加深 + 小箭头露出来，
          平时看着仍是一颗普通 chip，不跟旁边的类型/工时抢注意力。 */
       .wb-chip-btn {
@@ -3036,13 +3062,22 @@ window.__ModuleLoader__.load({
       .wb-chip-btn:disabled { cursor: default; opacity: .6; }
       .wb-chip-caret { opacity: .45; transform: rotate(90deg); flex: none; }
       .wb-chip-btn.open .wb-chip-caret { transform: rotate(-90deg); opacity: .9; }
-      /* 优先级下拉：比右键标签菜单窄，三项都很短。 */
+      /* 优先级下拉：十行，比右键标签菜单窄一点，过高时自身滚动，不顶出视口。 */
       .wb-menu.wb-menu-narrow { min-width: 168px; max-width: 190px; }
+      .wb-menu.wb-menu-priority { min-width: 200px; max-width: 224px; max-height: min(360px, 72vh); overflow-y: auto; }
+      .wb-menu-priority .wb-menu-item { padding: 5px 7px; }
       .wb-priority-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-      .wb-priority-dot.high { background: var(--wb-danger); }
-      .wb-priority-dot.normal { background: var(--wb-accent); }
-      .wb-priority-dot.low { background: var(--wb-faint); opacity: .6; }
-      .wb-priority-opt.high .wb-menu-text { color: var(--wb-danger); }
+      .wb-priority-dot.p1 { background: var(--wb-danger); }
+      .wb-priority-dot.p2 { background: color-mix(in srgb, var(--wb-danger) 62%, var(--wb-warn)); }
+      .wb-priority-dot.p3 { background: var(--wb-warn); }
+      .wb-priority-dot.p4 { background: color-mix(in srgb, var(--wb-warn) 60%, var(--wb-accent)); }
+      .wb-priority-dot.p5 { background: var(--wb-accent); }
+      .wb-priority-dot.p6 { background: var(--wb-teal); }
+      .wb-priority-dot.p7 { background: color-mix(in srgb, var(--wb-teal) 45%, var(--wb-faint)); }
+      .wb-priority-dot.p8 { background: var(--wb-faint); opacity: .8; }
+      .wb-priority-dot.p9 { background: var(--wb-faint); opacity: .55; }
+      .wb-priority-dot.p10 { background: var(--wb-faint); opacity: .35; }
+      .wb-priority-opt.p1 .wb-menu-text { color: var(--wb-danger); }
       .wb-priority-hint { margin-left: auto; font-size: 10.5px; color: var(--wb-faint); flex: none; }
       /* 需求用主色、BUG 用告警红、日常维护保持中性，扫一眼就能分类。 */
       .wb-cat.requirement { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 32%, transparent); background: var(--wb-accent-soft); }

@@ -101,7 +101,11 @@ function installTools(ctx, service) {
             + '选 requirement 时必须同时提供 hours 和 due。',
         },
         hours: { type: 'number', description: '工时，单位小时，仅需求类使用；需求类必须大于 0。' },
-        priority: { type: 'string', enum: ['low', 'normal', 'high'], description: '待办优先级。' },
+        priority: {
+          type: 'string',
+          enum: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'high', 'normal', 'low'],
+          description: '待办优先级，10 档：p1 最高 … p10 最低，默认 p5（中）。兼容旧值 high=p1、normal=p5、low=p10。',
+        },
         due: { type: 'string', description: '截止日期，格式 YYYY-MM-DD；空字符串表示不设截止日期。' },
         projectId: { type: 'string', description: '待办关联的项目 ID，空字符串表示不关联。' },
         done: { type: 'boolean', description: '待办是否已完成。' },

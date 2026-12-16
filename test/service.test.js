@@ -48,7 +48,7 @@ test('新增待办会补齐默认值', async () => {
   assert.equal(todo.title, '写 README')
   assert.equal(todo.category, 'maintenance')
   assert.equal(todo.hours, 0)
-  assert.equal(todo.priority, 'normal')
+  assert.equal(todo.priority, 'p5')
   assert.equal(todo.due, '')
   assert.equal(todo.done, false)
   assert.equal(todo.projectId, '')
@@ -184,6 +184,20 @@ test('优先级高的在同一个截止日期下排前面', async () => {
   await service.createTodo({ title: '要紧', due: '2026-01-01', priority: 'high' })
   const view = await service.view()
   assert.deepEqual(view.todos.map(item => item.title), ['要紧', '普通'])
+})
+
+test('十档优先级按 p1→p10 排序，旧值按锚点换算', async () => {
+  const { service } = await setup()
+  await service.createTodo({ title: '最低', due: '2026-01-01', priority: 'p10' })
+  await service.createTodo({ title: '中位', due: '2026-01-01', priority: 'p5' })
+  await service.createTodo({ title: '最高', due: '2026-01-01', priority: 'p1' })
+  await service.createTodo({ title: '旧高', due: '2026-01-01', priority: 'high' })
+  await service.createTodo({ title: '旧低', due: '2026-01-01', priority: 'low' })
+  const view = await service.view()
+  // p1 最高排最前；p10 最低排最后；旧值 high→p1、low→p10（同档按创建先后）。
+  assert.deepEqual(view.todos.map(item => item.title), ['最高', '旧高', '中位', '最低', '旧低'])
+  assert.deepEqual(view.todos.map(item => item.priority), ['p1', 'p1', 'p5', 'p10', 'p10'])
+  assert.equal(view.stats && view.todos.length, 5)
 })
 
 test('项目关联 DSH 工作区时标记已登记且存在', async () => {

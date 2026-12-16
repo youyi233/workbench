@@ -42,10 +42,22 @@ test('坏字段回落到默认值', () => {
   })
   assert.equal(data.todos[0].category, 'maintenance')
   assert.equal(data.todos[0].hours, 0)
-  assert.equal(data.todos[0].priority, 'normal')
+  assert.equal(data.todos[0].priority, 'p5')
   assert.equal(data.todos[0].due, '')
   assert.equal(data.todos[0].done, false)
   assert.equal(data.projects[0].status, 'active')
+})
+
+test('旧的三档优先级读盘时换算成 p1 / p5 / p10', () => {
+  const data = normalizeData({
+    todos: [
+      { title: '急', priority: 'high' },
+      { title: '平', priority: 'normal' },
+      { title: '缓', priority: 'low' },
+      { title: '十档', priority: 'p7' },
+    ],
+  })
+  assert.deepEqual(data.todos.map(todo => todo.priority), ['p1', 'p5', 'p10', 'p7'])
 })
 
 test('旧待办没有类型字段时补成日常维护', () => {
