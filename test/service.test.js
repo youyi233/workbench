@@ -316,8 +316,9 @@ test('项目列表按待办数量排序，未完成多的排前', async () => {
   assert.equal(view.projects[3].id, empty)
 })
 
-test('今日完成计数把未完成的 P1 也算进去', async () => {
+test('未完成的 P1 计入今天到期，不重复计；今日完成只算今天勾掉的', async () => {
   const { service } = await setup()
+  const today = todayKey()
   const done = await addTodo(service, { title: '今天完成的' })
   await service.updateTodo({ id: done.id, done: true })
   await addTodo(service, { title: 'P1 立刻做', priority: 'p1' })
@@ -325,14 +326,20 @@ test('今日完成计数把未完成的 P1 也算进去', async () => {
   await addTodo(service, { title: '普通待办', priority: 'p5' })
   // 旧值 high 归一成 P1，同样要计入
   await service.createTodo({ title: '旧高优先级', priority: 'high' })
+  // 本身就是今天到期、且也是 P1 的待办只能算一条
+  await service.createTodo({ title: 'P1 今天到期', category: 'requirement', priority: 'p1', hours: 2, due: today })
   const view = await service.view()
   assert.equal(view.stats.completedToday, 1)
-  assert.equal(view.stats.p1Open, 3)
-  assert.equal(view.stats.doneToday, 4)
+  assert.equal(view.stats.doneToday, 1)
+  assert.equal(view.stats.p1Open, 4)
+  assert.equal(view.stats.dueTodayNatural, 1)
+  assert.equal(view.stats.p1ExtraToday, 3)
+  assert.equal(view.stats.dueToday, 4)
   await service.updateTodo({ id: done.id, done: false })
   const after = await service.view()
   assert.equal(after.stats.completedToday, 0)
-  assert.equal(after.stats.doneToday, 3)
+  assert.equal(after.stats.doneToday, 0)
+  assert.equal(after.stats.dueToday, 4)
 })
 
 test('数据写盘后新实例能读回', async () => {
