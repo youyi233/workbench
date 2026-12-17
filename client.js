@@ -182,6 +182,36 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    // 待办链接：支持完整 URL、裸域名、IP:端口和邮箱；没写协议按公网 https、内网 IP http 补。
+    function openableLink(value) {
+      const text = String(value || '').trim()
+      if (!text || /\s/.test(text)) return ''
+      if (/^(https?|mailto):/i.test(text)) return text
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return 'mailto:' + text
+      if (/^www\./i.test(text)) return 'https://' + text
+      if (/^(\d{1,3}(\.\d{1,3}){3}|[a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?(\/|$|\?|#)/i.test(text)) {
+        return (/^\d/.test(text) ? 'http://' : 'https://') + text
+      }
+      if (/^[\w-]+(\.[\w-]+)+(\/|$)/.test(text)) return 'https://' + text
+      return ''
+    }
+
+    // 项目简称：没维护就取项目名前两个字；待办卡片右上角的小徽标用它。
+    function projectShortName(project) {
+      if (!project) return ''
+      const custom = Array.from(String(project.shortName || '').trim()).slice(0, 2).join('')
+      if (custom) return custom
+      return Array.from(String(project.name || '').trim()).slice(0, 2).join('')
+    }
+    // 同一个项目在每张卡片上颜色一致，扫一眼就能区分是哪几个项目。
+    const PROJECT_BADGE_TONES = ['blue', 'violet', 'teal', 'amber', 'green', 'rose']
+    function projectBadgeTone(project) {
+      const seed = String(project?.id || project?.name || '')
+      let hash = 0
+      for (let index = 0; index < seed.length; index += 1) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0
+      return PROJECT_BADGE_TONES[hash % PROJECT_BADGE_TONES.length]
+    }
+
     function Icon({ name, size = 16, className = '' }) {
       return h('svg', {
         className,
@@ -354,6 +384,14 @@ window.__ModuleLoader__.load({
           placeholder: '备注（可选）',
           onChange: event => set({ note: event.target.value }),
         }),
+        h('label', { className: 'wb-field' },
+          h('span', null, '链接（可选）'),
+          h('input', {
+            className: 'wb-input wb-input-link',
+            value: draft.link || '',
+            placeholder: 'https://… 相关工单、文档或页面地址；保存后卡片上会出现「链接」按钮',
+            onChange: event => set({ link: event.target.value }),
+          })),
         h('div', { className: 'wb-editor-row' },
           h('label', { className: 'wb-field' },
             h('span', null, '类型'),
@@ -753,15 +791,26 @@ window.__ModuleLoader__.load({
         }, item.label, item.count || item.showZero ? h('span', { className: 'wb-seg-count' }, item.count || 0) : null)))
 
       const infoPane = h('div', { className: 'wb-pane-box' },
-        h('label', { className: 'wb-field' },
-          h('span', null, '项目名称'),
-          h('input', {
-            className: 'wb-input wb-input-title',
-            value: draft.name,
-            autoFocus: true,
-            placeholder: '例如：神火商城 · 退货流程改造',
-            onChange: event => set({ name: event.target.value }),
-          })),
+        h('div', { className: 'wb-form-row' },
+          h('label', { className: 'wb-field wb-field-grow' },
+            h('span', null, '项目名称'),
+            h('input', {
+              className: 'wb-input wb-input-title',
+              value: draft.name,
+              autoFocus: true,
+              placeholder: '例如：神火商城 · 退货流程改造',
+              onChange: event => set({ name: event.target.value }),
+            })),
+          h('label', { className: 'wb-field wb-field-short' },
+            h('span', null, '简称（最多 2 字）'),
+            h('input', {
+              className: 'wb-input wb-input-short',
+              value: draft.shortName || '',
+              maxLength: 2,
+              placeholder: Array.from(String(draft.name || '').trim()).slice(0, 2).join('') || '自动',
+              title: '留空时默认取项目名称前两个字，待办卡片右上角会显示这个简称',
+              onChange: event => set({ shortName: Array.from(event.target.value).slice(0, 2).join('') }),
+            }))),
         h('label', { className: 'wb-field' },
           h('span', null, '描述'),
           h('textarea', {
@@ -1779,6 +1828,7 @@ window.__ModuleLoader__.load({
         draft: {
           title: todo.title,
           note: todo.note || '',
+          link: todo.link || '',
           category: todo.category || 'maintenance',
           priority: priorityId(todo.priority),
           hours: todo.hours ? String(todo.hours) : '',
@@ -1803,6 +1853,7 @@ window.__ModuleLoader__.load({
         const data = await act('/todo/update', {
           id: editor.id,
           ...draft,
+          link: String(draft.link || '').trim(),
           hours: draft.hours === '' ? 0 : Number(draft.hours),
         }, '已保存')
         if (data) setEditor(null)
@@ -1836,6 +1887,7 @@ window.__ModuleLoader__.load({
           amount: '',
           kickoff: '',
           kickoffMail: '',
+          shortName: '',
           workspaces: [],
           resources: [],
         },
@@ -1847,6 +1899,7 @@ window.__ModuleLoader__.load({
         draft: {
           id: project.id,
           name: project.name,
+          shortName: project.shortName || '',
           description: project.description,
           status: project.status,
           manager: project.manager || '',
@@ -1865,6 +1918,7 @@ window.__ModuleLoader__.load({
         if (!draft.name.trim()) return
         const payload = {
           name: draft.name,
+          shortName: draft.shortName,
           description: draft.description,
           status: draft.status,
           manager: draft.manager,
@@ -1936,6 +1990,16 @@ window.__ModuleLoader__.load({
           flash(error.message || '打开失败', 'warn')
         }
       }, [flash])
+
+      // 待办链接：交给系统默认浏览器打开；拿不准格式就先提示，不去请求后端。
+      const openTodoLink = useCallback(async link => {
+        const target = openableLink(link)
+        if (!target) {
+          flash('链接格式不正确，只支持 http、https、mailto 地址', 'warn')
+          return
+        }
+        await openExternal(target)
+      }, [flash, openExternal])
 
       const openTagMenu = (todo, x, y) => setTagMenu({ todoId: todo.id, x, y })
 
@@ -2345,6 +2409,12 @@ window.__ModuleLoader__.load({
             title: '点击编辑',
             onClick: () => startEdit(todo),
           }, todo.title),
+          project
+            ? h('span', {
+              className: 'wb-proj-badge tone-' + projectBadgeTone(project),
+              title: '所属项目：' + project.name + '（' + projectShortName(project) + '）',
+            }, projectShortName(project))
+            : null,
           h('div', { className: 'wb-row-actions wb-todo-actions' },
             h('button', { className: 'wb-icon-btn', title: '编辑', onClick: () => startEdit(todo) },
               h(Icon, { name: 'edit', size: 14 })),
@@ -2377,6 +2447,14 @@ window.__ModuleLoader__.load({
               onClick: event => openPriorityMenu(todo, event),
             }, '优先级 ' + PRIORITY_LABEL[priorityId(todo.priority)],
             h(Icon, { name: 'chevron', size: 10, className: 'wb-chip-caret' })),
+            todo.link
+              ? h('button', {
+                className: 'wb-chip wb-chip-link wb-chip-btn wb-todo-link',
+                title: '在浏览器打开：' + todo.link,
+                disabled: busy,
+                onClick: () => openTodoLink(todo.link),
+              }, h(Icon, { name: 'link', size: 11 }), '链接', h(Icon, { name: 'external', size: 10 }))
+              : null,
             todo.category === 'requirement' && todo.hours > 0
               ? h('span', { className: 'wb-chip wb-hours-chip' }, todo.hours + 'h')
               : null,
@@ -3051,6 +3129,18 @@ window.__ModuleLoader__.load({
       .wb-todo.done .wb-meta { opacity: .75; }
       .wb-todo-editing { display: block; padding: 0; border-style: dashed; grid-column: 1 / -1; }
       .wb-todo-top { display: flex; align-items: flex-start; gap: 8px; }
+      /* 待办右上角的项目简称小徽标：一眼看出这条待办属于哪个项目，同项目同色。 */
+      .wb-proj-badge {
+        flex: none; margin-top: 1px; padding: 1px 6px; border-radius: 6px;
+        font-size: 11px; line-height: 17px; font-weight: 600; letter-spacing: .02em;
+        border: 1px solid transparent; cursor: default; white-space: nowrap;
+      }
+      .wb-proj-badge.tone-blue { color: var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 12%, transparent); border-color: color-mix(in srgb, var(--wb-accent) 26%, transparent); }
+      .wb-proj-badge.tone-violet { color: var(--wb-violet); background: color-mix(in srgb, var(--wb-violet) 12%, transparent); border-color: color-mix(in srgb, var(--wb-violet) 26%, transparent); }
+      .wb-proj-badge.tone-teal { color: var(--wb-teal); background: color-mix(in srgb, var(--wb-teal) 12%, transparent); border-color: color-mix(in srgb, var(--wb-teal) 26%, transparent); }
+      .wb-proj-badge.tone-amber { color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, transparent); border-color: color-mix(in srgb, var(--wb-warn) 26%, transparent); }
+      .wb-proj-badge.tone-green { color: var(--wb-ok); background: color-mix(in srgb, var(--wb-ok) 12%, transparent); border-color: color-mix(in srgb, var(--wb-ok) 26%, transparent); }
+      .wb-proj-badge.tone-rose { color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 10%, transparent); border-color: color-mix(in srgb, var(--wb-danger) 24%, transparent); }
       .wb-todo-actions { margin-left: auto; flex: none; opacity: .55; transition: opacity .12s ease; }
       .wb-todo:hover .wb-todo-actions, .wb-todo-actions:focus-within { opacity: 1; }
       .wb-check {
@@ -3176,6 +3266,7 @@ window.__ModuleLoader__.load({
       .wb-todo.done .wb-age-chip { opacity: .78; }
       .wb-chip-ws.ok { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 32%, transparent); background: color-mix(in srgb, var(--wb-ok) 8%, transparent); }
       .wb-chip-link { color: var(--wb-accent); border-color: var(--wb-accent-soft); background: var(--wb-accent-soft); }
+      .wb-chip-link:hover:not(:disabled) { color: var(--wb-accent); border-color: var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 14%, transparent); }
       .wb-priority.p1, .wb-priority.p2 { color: var(--wb-danger); border-color: color-mix(in srgb, var(--wb-danger) 30%, transparent); }
       .wb-priority.p3, .wb-priority.p4 { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 30%, transparent); }
       .wb-priority.p5 { color: var(--wb-faint); }
@@ -3224,6 +3315,7 @@ window.__ModuleLoader__.load({
       .wb-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--wb-faint); }
       .wb-field > span { padding-left: 2px; }
       .wb-field-grow { flex: 1 1 180px; }
+      .wb-field-short { flex: 0 0 128px; }
       .wb-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
       .wb-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }

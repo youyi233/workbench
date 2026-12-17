@@ -342,6 +342,33 @@ test('未完成的 P1 计入今天到期，不重复计；今日完成只算今�
   assert.equal(after.stats.dueToday, 4)
 })
 
+test('待办支持链接：新增/编辑/清空，缺省为空', async () => {
+  const { service } = await setup()
+  const todo = await addTodo(service, { title: '带链接的待办', link: '  https://example.com/ticket/1  ' })
+  assert.equal(todo.link, 'https://example.com/ticket/1')
+  const updated = await service.updateTodo({ id: todo.id, link: 'http://61.53.229.118:8080/admin' })
+  assert.equal(updated.todos.find(item => item.id === todo.id).link, 'http://61.53.229.118:8080/admin')
+  const cleared = await service.updateTodo({ id: todo.id, link: '' })
+  assert.equal(cleared.todos.find(item => item.id === todo.id).link, '')
+  const plain = await addTodo(service, { title: '没链接的待办' })
+  assert.equal(plain.link, '')
+  const long = await addTodo(service, { title: '超长链接', link: 'https://example.com/' + 'a'.repeat(600) })
+  assert.equal(long.link.length, 500)
+})
+
+test('项目简称最多两个字，可改可清空', async () => {
+  const { service } = await setup()
+  const created = await service.createProject({ name: '电子商城二期', shortName: '  电子商城  ' })
+  const project = created.project
+  assert.equal(project.shortName, '电子')
+  const updated = await service.updateProject({ id: project.id, shortName: '商城' })
+  assert.equal(updated.projects.find(item => item.id === project.id).shortName, '商城')
+  const cleared = await service.updateProject({ id: project.id, shortName: '' })
+  assert.equal(cleared.projects.find(item => item.id === project.id).shortName, '')
+  const plain = await service.createProject({ name: '没填简称的项目' })
+  assert.equal(plain.project.shortName, '')
+})
+
 test('数据写盘后新实例能读回', async () => {
   const { service, workDir, workspaces } = await setup()
   await service.createTodo({ title: '持久化' })

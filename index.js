@@ -94,6 +94,7 @@ function installTools(ctx, service) {
         id: { type: 'string', description: '待办、项目或标签的 ID。' },
         title: { type: 'string', description: '待办标题。' },
         note: { type: 'string', description: '待办备注。' },
+        link: { type: 'string', description: '待办相关链接（http/https/mailto），卡片上会显示链接按钮点击打开浏览器；空字符串表示清空。' },
         category: {
           type: 'string',
           enum: ['requirement', 'bug', 'maintenance'],
@@ -123,6 +124,7 @@ function installTools(ctx, service) {
           description: '标签颜色，默认 blue。',
         },
         name: { type: 'string', description: '项目名称。' },
+        shortName: { type: 'string', description: '项目简称，最多 2 个字；留空时待办卡片上默认取项目名称前两个字。' },
         description: { type: 'string', description: '项目描述。' },
         status: { type: 'string', enum: ['active', 'paused', 'done'], description: '项目状态。' },
         manager: { type: 'string', description: '项目经理。' },
@@ -169,6 +171,7 @@ function installTools(ctx, service) {
           return service.createTodo(provided({
             title: args.title,
             note: args.note,
+            link: args.link,
             category: args.category,
             priority: args.priority,
             hours: args.hours,
@@ -181,6 +184,7 @@ function installTools(ctx, service) {
             id: args.id,
             title: args.title,
             note: args.note,
+            link: args.link,
             category: args.category,
             priority: args.priority,
             hours: args.hours,
@@ -209,6 +213,7 @@ function installTools(ctx, service) {
         case 'addproject':
           return service.createProject(provided({
             name: args.name,
+            shortName: args.shortName,
             description: args.description,
             status: args.status,
             manager: args.manager,
@@ -223,6 +228,7 @@ function installTools(ctx, service) {
           return service.updateProject(provided({
             id: args.id,
             name: args.name,
+            shortName: args.shortName,
             description: args.description,
             status: args.status,
             manager: args.manager,
