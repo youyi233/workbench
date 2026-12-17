@@ -2120,6 +2120,13 @@ window.__ModuleLoader__.load({
           onClick: () => { setTab('todos'); setFilter('open') },
         }, h('b', null, stats.dueToday ?? 0), h('span', null, '今天到期')),
         h('button', {
+          className: 'wb-stat tone-ok' + ((stats.doneToday ?? 0) > 0 ? ' lit' : ''),
+          title: (stats.p1Open ?? 0) > 0
+            ? '今天已完成 ' + (stats.completedToday ?? 0) + ' 条，另有 ' + stats.p1Open + ' 条未完成的 P1 计入'
+            : '今天已完成 ' + (stats.completedToday ?? 0) + ' 条',
+          onClick: () => { setTab('todos'); setFilter('all') },
+        }, h('b', null, stats.doneToday ?? 0), h('span', null, '今日完成')),
+        h('button', {
           className: 'wb-stat tone-danger' + ((stats.overdue ?? 0) > 0 ? ' lit' : ''),
           onClick: () => { setTab('todos'); setFilter('open') },
         }, h('b', null, stats.overdue ?? 0), h('span', null, '逾期')),
@@ -2802,6 +2809,8 @@ window.__ModuleLoader__.load({
       .wb-stat.tone-accent.dim { border-color: var(--wb-line); background: var(--wb-sunken); }
       .wb-stat.tone-accent.dim b, .wb-stat.tone-accent.dim svg { color: var(--wb-faint); }
       .wb-stat.tone-warn b { color: var(--wb-warn); }
+      .wb-stat.tone-ok b { color: var(--wb-ok); }
+      .wb-stat.tone-ok.lit { border-color: color-mix(in srgb, var(--wb-ok) 30%, transparent); background: color-mix(in srgb, var(--wb-ok) 7%, transparent); }
       .wb-stat.tone-warn.lit { border-color: color-mix(in srgb, var(--wb-warn) 30%, transparent); background: color-mix(in srgb, var(--wb-warn) 7%, transparent); }
       .wb-stat.tone-danger b { color: var(--wb-danger); }
       .wb-stat.tone-danger.lit { border-color: color-mix(in srgb, var(--wb-danger) 32%, transparent); background: color-mix(in srgb, var(--wb-danger) 7%, transparent); }

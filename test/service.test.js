@@ -292,6 +292,49 @@ test('项目卡片带自己的待办计数', async () => {
   assert.deepEqual(view.projects[0].counts, { total: 2, open: 1, done: 1 })
 })
 
+test('项目列表按待办数量排序，未完成多的排前', async () => {
+  const { service } = await setup()
+  const idOf = async (name, extra = {}) => {
+    const state = await service.createProject({ name, ...extra })
+    return state.projects.find(project => project.name === name).id
+  }
+  const empty = await idOf('暂无待办')
+  const one = await idOf('一条未完成')
+  const two = await idOf('一条未完成一条完成')
+  const three = await idOf('三条未完成', { status: 'paused' })
+  await addTodo(service, { title: 'A-1', projectId: one })
+  const doneOne = await addTodo(service, { title: 'B-1', projectId: two })
+  await addTodo(service, { title: 'B-2', projectId: two })
+  await service.updateTodo({ id: doneOne.id, done: true })
+  for (let index = 0; index < 3; index += 1) {
+    await addTodo(service, { title: 'C-' + index, projectId: three })
+  }
+  const view = await service.view()
+  assert.deepEqual(view.projects.map(project => project.name),
+    ['三条未完成', '一条未完成一条完成', '一条未完成', '暂无待办'])
+  assert.equal(view.projects[0].id, three)
+  assert.equal(view.projects[3].id, empty)
+})
+
+test('今日完成计数把未完成的 P1 也算进去', async () => {
+  const { service } = await setup()
+  const done = await addTodo(service, { title: '今天完成的' })
+  await service.updateTodo({ id: done.id, done: true })
+  await addTodo(service, { title: 'P1 立刻做', priority: 'p1' })
+  await addTodo(service, { title: 'P1 另一条', priority: 'p1' })
+  await addTodo(service, { title: '普通待办', priority: 'p5' })
+  // 旧值 high 归一成 P1，同样要计入
+  await service.createTodo({ title: '旧高优先级', priority: 'high' })
+  const view = await service.view()
+  assert.equal(view.stats.completedToday, 1)
+  assert.equal(view.stats.p1Open, 3)
+  assert.equal(view.stats.doneToday, 4)
+  await service.updateTodo({ id: done.id, done: false })
+  const after = await service.view()
+  assert.equal(after.stats.completedToday, 0)
+  assert.equal(after.stats.doneToday, 3)
+})
+
 test('数据写盘后新实例能读回', async () => {
   const { service, workDir, workspaces } = await setup()
   await service.createTodo({ title: '持久化' })
