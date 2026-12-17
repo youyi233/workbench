@@ -305,6 +305,13 @@ export function apply(ctx, config = {}) {
     return json({ ok: true, target: openTarget(body.url) })
   })
 
+  // 资源和账号支持「贴一段文字 → AI 拆成条目」；只返回识别结果，不直接改项目，
+  // 存不存仍由用户在编辑弹窗里确认。
+  route('/ai/resources', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.aiParseResources({ text: body.text }, request.signal))
+  })
+
   route('/todo/create', 'POST', async request => {
     const body = await readJson(request)
     return json(await service.createTodo(body))

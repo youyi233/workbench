@@ -14,7 +14,12 @@ async function setup(options = {}) {
     { id: 'ws-1', title: 'githubPro', path: workspaceDir },
   ]
   const ctx = {
-    get: name => (name === 'workspaceRegistry' ? { list: () => workspaces } : undefined),
+    get: name => {
+      if (name === 'workspaceRegistry') return { list: () => workspaces }
+      if (name === 'llm') return options.llm
+      if (name === 'agentDefaultModel') return options.model
+      return undefined
+    },
   }
   const service = createWorkbenchService({
     ctx,
@@ -400,4 +405,22 @@ test('工作区注册表不可用时仍能读写待办', async () => {
   const state = await service.createTodo({ title: '没有工作区也能用' })
   assert.equal(state.todos.length, 1)
   assert.deepEqual(state.workspaces, [])
+})
+
+test('AI 识别资源通过服务调用当前模型并返回条目', async () => {
+  const request = []
+  const llm = {
+    stream: async function* (input) {
+      request.push(input)
+      yield { type: 'text-delta', text: '{"resources":[{"kind":"db","name":"商城测试库","address":"10.0.0.12:5432/sh_emall","account":"mall_reader","secret":"pw","note":"只读"}]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const { service } = await setup({ llm, model: { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) } })
+  const result = await service.aiParseResources({ text: '测试库 10.0.0.12:5432/sh_emall 账号 mall_reader 密码 pw 只读' })
+  assert.equal(result.resources.length, 1)
+  assert.equal(result.resources[0].kind, 'db')
+  assert.equal(result.resources[0].name, '商城测试库')
+  assert.equal(request.length, 1)
+  assert.equal(request[0].provider, 'deepseek')
 })

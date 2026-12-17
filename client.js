@@ -45,6 +45,7 @@ window.__ModuleLoader__.load({
       external: 'M14 4h6v6M20 4l-9.5 9.5M18 14v5.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19.5v-11A1.5 1.5 0 0 1 5.5 7H11',
       chart: 'M4 19V11M10 19V5M16 19v-5M20 19H3',
       flag: 'M6 3v18M6 4.5h11.5l-2 4.25 2 4.25H6',
+      sparkles: 'M11 3l1.6 4.4L17 9l-4.4 1.6L11 15l-1.6-4.4L5 9l4.4-1.6zM18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
     }
 
     // 10 档优先级：p1 最高、p10 最低，默认 p5（中）。
@@ -625,6 +626,10 @@ window.__ModuleLoader__.load({
       const [manualError, setManualError] = useState('')
       const [resourceForm, setResourceForm] = useState(null)
       const [reveal, setReveal] = useState('')
+      // AI 识别：粘贴一段文字拆成资源条目，先放进草稿清单，保存项目才落盘。
+      const [aiText, setAiText] = useState('')
+      const [aiBusy, setAiBusy] = useState(false)
+      const [aiError, setAiError] = useState('')
       const selected = draft.workspaces || []
       const resources = draft.resources || []
 
@@ -679,6 +684,49 @@ window.__ModuleLoader__.load({
             : [...resources, entry],
         })
         setResourceForm(null)
+      }
+
+      const aiParseResources = async () => {
+        const text = aiText.trim()
+        if (!text || aiBusy) return
+        setAiBusy(true)
+        setAiError('')
+        try {
+          const result = await api('/ai/resources', { text })
+          const incoming = Array.isArray(result.resources) ? result.resources : []
+          const keyOf = item => [item.kind, item.name, item.address, item.account]
+            .map(value => String(value || '').trim())
+            .join('\u0000')
+          const seen = new Set(resources.map(keyOf))
+          const fresh = []
+          for (const item of incoming) {
+            const key = keyOf(item)
+            if (seen.has(key)) continue
+            seen.add(key)
+            fresh.push({
+              id: 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+              kind: RESOURCE_KINDS.includes(item.kind) ? item.kind : 'db',
+              name: item.name || '',
+              address: item.address || '',
+              account: item.account || '',
+              secret: item.secret || '',
+              note: item.note || '',
+            })
+          }
+          if (fresh.length === 0) {
+            setAiError(incoming.length > 0
+              ? '识别出的条目和清单里已有的重复，没有新增。'
+              : '没有识别到可用的资源条目，补充地址、账号等关键信息再试。')
+            return
+          }
+          set({ resources: [...resources, ...fresh] })
+          setAiText('')
+          onNotify('AI 已识别 ' + fresh.length + ' 条资源，核对后点「保存」生效')
+        } catch (error) {
+          setAiError(error.message || 'AI 识别失败，请重试')
+        } finally {
+          setAiBusy(false)
+        }
       }
 
       const copySecret = async value => {
@@ -781,6 +829,32 @@ window.__ModuleLoader__.load({
       const resourcesPane = h('div', { className: 'wb-pane-box' },
         h('p', { className: 'wb-section-hint' },
           '数据库、服务器、系统地址和账号都记在这里。密码只写进本机数据文件，卡片和搜索都不会显示；清单改动要点「保存」才生效。'),
+        h('div', { className: 'wb-ai-box' },
+          h('div', { className: 'wb-ai-head' },
+            h(Icon, { name: 'sparkles', size: 13 }),
+            h('span', { className: 'wb-ai-title' }, 'AI 识别文本'),
+            h('span', { className: 'wb-hint' }, '粘贴一段账号、地址、密码说明，自动拆进对应字段')),
+          h('textarea', {
+            className: 'wb-input wb-textarea wb-ai-text',
+            rows: 3,
+            value: aiText,
+            disabled: aiBusy,
+            placeholder: '例如：测试库 10.0.0.12:5432/sh_emall，账号 mall_reader，密码 ****；后台 http://61.53.229.118:8080/admin 账号 admin 密码 ****；跳板机 10.0.0.21:22 root/****',
+            onChange: event => {
+              setAiText(event.target.value)
+              if (aiError) setAiError('')
+            },
+          }),
+          aiError ? h('p', { className: 'wb-error-text' }, aiError) : null,
+          h('div', { className: 'wb-ai-actions' },
+            h('span', { className: 'wb-hint' }, '识别结果先放进下面的清单，可编辑后再保存'),
+            h('button', {
+              className: 'wb-btn wb-btn-ai',
+              disabled: aiBusy || !aiText.trim(),
+              onClick: aiParseResources,
+            },
+            aiBusy ? h(Spinner, null) : h(Icon, { name: 'sparkles', size: 13 }),
+            aiBusy ? '识别中…' : 'AI 识别并填入'))),
         resourceForm
           ? h(ResourceForm, {
             form: resourceForm,
@@ -3310,6 +3384,25 @@ window.__ModuleLoader__.load({
       .wb-test-box .wb-hint { margin-left: auto; }
 
       .wb-res-form { display: flex; flex-direction: column; gap: 9px; padding: 11px; border: 1px dashed var(--wb-line-strong); border-radius: 10px; background: var(--wb-sunken); }
+      /* AI 识别框：资源清单顶部的入口，和手动添加区分开又保持同一套输入观感。 */
+      .wb-ai-box {
+        display: flex; flex-direction: column; gap: 7px; padding: 10px 11px;
+        border: 1px solid color-mix(in srgb, var(--wb-accent) 28%, var(--wb-line));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--wb-accent) 4%, var(--wb-surface));
+      }
+      .wb-ai-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--wb-accent); }
+      .wb-ai-title { font-size: 12.5px; font-weight: 600; }
+      .wb-ai-head .wb-hint { margin-left: auto; font-size: 11px; }
+      .wb-ai-text { min-height: 64px; font-size: 12px; }
+      .wb-ai-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wb-ai-actions .wb-hint { font-size: 11px; margin-right: auto; }
+      .wb-btn-ai {
+        color: var(--wb-accent);
+        border-color: color-mix(in srgb, var(--wb-accent) 42%, transparent);
+        background: var(--wb-accent-soft);
+      }
+      .wb-btn-ai:hover:not(:disabled) { border-color: var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 18%, transparent); }
       .wb-res-group { display: flex; flex-direction: column; gap: 5px; }
       .wb-res-group-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--wb-faint); }
       .wb-res-group-head .wb-hint { margin-left: auto; font-weight: 400; }
