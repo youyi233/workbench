@@ -369,6 +369,25 @@ test('项目简称最多两个字，可改可清空', async () => {
   assert.equal(plain.project.shortName, '')
 })
 
+test('项目笔记支持 Markdown 文本，可保存/修改/清空并截断到 20000 字', async () => {
+  const { service } = await setup()
+  const note = '# 标题\n\n- 一条\n**粗体** `code`'
+  const created = await service.createProject({ name: '有笔记的项目', note })
+  assert.equal(created.project.note, note)
+  const updated = await service.updateProject({ id: created.project.id, note: '更新后的笔记' })
+  assert.equal(updated.projects.find(project => project.id === created.project.id).note, '更新后的笔记')
+  const cleared = await service.updateProject({ id: created.project.id, note: '' })
+  assert.equal(cleared.projects.find(project => project.id === created.project.id).note, '')
+  const plain = await service.createProject({ name: '无笔记项目' })
+  assert.equal(plain.project.note, '')
+  const long = await service.createProject({ name: '长笔记', note: 'x'.repeat(20050) })
+  assert.equal(long.project.note.length, 20000)
+  // 没传 note 的更新不应把原有笔记冲掉
+  await service.updateProject({ id: created.project.id, note: '保留的笔记' })
+  const kept = await service.updateProject({ id: created.project.id, name: '改了名字' })
+  assert.equal(kept.projects.find(project => project.id === created.project.id).note, '保留的笔记')
+})
+
 test('数据写盘后新实例能读回', async () => {
   const { service, workDir, workspaces } = await setup()
   await service.createTodo({ title: '持久化' })

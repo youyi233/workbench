@@ -196,6 +196,110 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    // 项目笔记用的轻量 Markdown 渲染：先整体转义再加标签，笔记里贴进来的 HTML 不会被执行。
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+    }
+    function renderInlineMarkdown(text) {
+      // 行内代码先抽出占位，里面的 * _ 不再参与强调解析。
+      const codes = []
+      let out = escapeHtml(text).replace(/`([^`\n]+)`/g, (match, code) => {
+        codes.push('<code>' + code + '</code>')
+        return '\u0000' + (codes.length - 1) + '\u0000'
+      })
+      out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+        if (!/^(https?:|mailto:)/i.test(url)) return match
+        return '<a href="' + url + '" target="_blank" rel="noreferrer">' + label + '</a>'
+      })
+      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>')
+      out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noreferrer">$2</a>')
+      return out.replace(/\u0000(\d+)\u0000/g, (match, index) => codes[Number(index)] || '')
+    }
+    function renderMarkdown(text) {
+      const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
+      const html = []
+      let paragraph = []
+      let index = 0
+      const flush = () => {
+        if (paragraph.length === 0) return
+        html.push('<p>' + paragraph.map(renderInlineMarkdown).join('<br>') + '</p>')
+        paragraph = []
+      }
+      while (index < lines.length) {
+        const line = lines[index]
+        if (/^\s*```/.test(line)) {
+          flush()
+          const lang = line.trim().replace(/^`+/, '').trim()
+          const body = []
+          index += 1
+          while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+            body.push(lines[index])
+            index += 1
+          }
+          if (index < lines.length) index += 1
+          html.push('<pre' + (lang ? ' data-lang="' + escapeHtml(lang) + '"' : '') + '><code>' + escapeHtml(body.join('\n')) + '</code></pre>')
+          continue
+        }
+        if (!line.trim()) {
+          flush()
+          index += 1
+          continue
+        }
+        const heading = line.match(/^(#{1,4})\s+(.*)$/)
+        if (heading) {
+          flush()
+          const level = heading[1].length
+          html.push('<h' + level + '>' + renderInlineMarkdown(heading[2].trim()) + '</h' + level + '>')
+          index += 1
+          continue
+        }
+        if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+          flush()
+          html.push('<hr>')
+          index += 1
+          continue
+        }
+        if (/^\s*>\s?/.test(line)) {
+          flush()
+          const quoted = []
+          while (index < lines.length && /^\s*>\s?/.test(lines[index])) {
+            quoted.push(lines[index].replace(/^\s*>\s?/, ''))
+            index += 1
+          }
+          html.push('<blockquote>' + quoted.map(renderInlineMarkdown).join('<br>') + '</blockquote>')
+          continue
+        }
+        const bullet = line.match(/^(\s*)([-*+])\s+(.*)$/)
+        const ordered = line.match(/^(\s*)(\d+)[.)]\s+(.*)$/)
+        if (bullet || ordered) {
+          flush()
+          const tag = bullet ? 'ul' : 'ol'
+          html.push('<' + tag + '>')
+          while (index < lines.length) {
+            const nextBullet = lines[index].match(/^(\s*)([-*+])\s+(.*)$/)
+            const nextOrdered = lines[index].match(/^(\s*)(\d+)[.)]\s+(.*)$/)
+            if (tag === 'ul' && nextBullet) html.push('<li>' + renderInlineMarkdown(nextBullet[3]) + '</li>')
+            else if (tag === 'ol' && nextOrdered) html.push('<li>' + renderInlineMarkdown(nextOrdered[3]) + '</li>')
+            else break
+            index += 1
+          }
+          html.push('</' + tag + '>')
+          continue
+        }
+        paragraph.push(line)
+        index += 1
+      }
+      flush()
+      return html.join('\n')
+    }
+
     // 项目简称：没维护就取项目名前两个字；待办卡片右上角的小徽标用它。
     function projectShortName(project) {
       if (!project) return ''
@@ -536,6 +640,13 @@ window.__ModuleLoader__.load({
               title: fact.text,
             }, h(Icon, { name: fact.icon, size: 11 }), h('span', { className: 'wb-fact-text' }, fact.text)))))
           : null,
+        String(project.note || '').trim()
+          ? h('button', {
+            className: 'wb-note-chip',
+            title: '查看 / 编辑项目笔记（支持 Markdown）',
+            onClick: () => onEdit(project, 'note'),
+          }, h(Icon, { name: 'note', size: 12 }), h('span', null, '笔记'))
+          : null,
         kindCounts.length > 0
           ? h('button', {
             className: 'wb-res-summary',
@@ -698,6 +809,8 @@ window.__ModuleLoader__.load({
       const [aiText, setAiText] = useState('')
       const [aiBusy, setAiBusy] = useState(false)
       const [aiError, setAiError] = useState('')
+      // 笔记页签：默认编辑（贴东西），点「预览」看 Markdown 渲染效果。
+      const [noteMode, setNoteMode] = useState('edit')
       const selected = draft.workspaces || []
       const resources = draft.resources || []
 
@@ -810,6 +923,7 @@ window.__ModuleLoader__.load({
       const panes = [
         { id: 'info', label: '项目信息' },
         { id: 'resources', label: '资源与账号', count: resources.length, showZero: true },
+        { id: 'note', label: '笔记', count: String(draft.note || '').trim() ? 1 : 0 },
         { id: 'workspaces', label: 'DSH 工作区', count: selected.length },
       ]
 
@@ -1024,6 +1138,39 @@ window.__ModuleLoader__.load({
               linkedTodos.length > 6 ? h('li', { className: 'wb-mini-more' }, '还有 ' + (linkedTodos.length - 6) + ' 条') : null))
           : null)
 
+      const noteText = draft.note || ''
+      const notePane = h('div', { className: 'wb-pane-box' },
+        h('div', { className: 'wb-note-head' },
+          h('div', { className: 'wb-note-title' },
+            h(Icon, { name: 'note', size: 13 }),
+            h('span', null, '项目笔记'),
+            h('span', { className: 'wb-hint' }, '支持 Markdown，乱七八糟的信息直接整段贴进来')),
+          h('div', { className: 'wb-seg' },
+            h('button', {
+              className: 'wb-seg-item' + (noteMode === 'edit' ? ' on' : ''),
+              onClick: () => setNoteMode('edit'),
+            }, '编辑'),
+            h('button', {
+              className: 'wb-seg-item' + (noteMode === 'preview' ? ' on' : ''),
+              onClick: () => setNoteMode('preview'),
+            }, '预览'))),
+        noteMode === 'preview'
+          ? (noteText.trim()
+            ? h('div', { className: 'wb-md-preview', dangerouslySetInnerHTML: { __html: renderMarkdown(noteText) } })
+            : h('p', { className: 'wb-hint wb-hint-block' }, '笔记还是空的，切到「编辑」贴点东西进来。'))
+          : h('textarea', {
+            className: 'wb-input wb-textarea wb-note-input',
+            rows: 14,
+            value: noteText,
+            spellCheck: false,
+            placeholder: '# 项目笔记\n\n聊天记录、会议纪要、排查过程、临时链接，直接整段贴进来……\n\n- 支持 # 标题、- 列表、**加粗**、`行内代码`、> 引用、代码块、[链接](https://...)',
+            onChange: event => set({ note: event.target.value }),
+          }),
+        h('div', { className: 'wb-note-foot' },
+          h('span', { className: 'wb-hint' }, 'Markdown 快捷：# 标题 · - 列表 · **加粗** · `代码` · > 引用 · 代码块'),
+          h('span', { className: 'wb-note-count' }, noteText.length + ' 字')),
+        h('p', { className: 'wb-section-hint' }, '笔记只保存在本机项目数据里，不参与卡片搜索，也不显示在项目卡片上；点弹窗底部「保存」才生效。'))
+
       return h('div', {
         className: 'wb-overlay',
         onMouseDown: event => {
@@ -1037,7 +1184,7 @@ window.__ModuleLoader__.load({
           h('button', { className: 'wb-icon-btn', onClick: onClose, title: '关闭' }, Icon({ name: 'close', size: 15 }))),
         h('div', { className: 'wb-dialog-body' },
           paneBar,
-          pane === 'info' ? infoPane : (pane === 'resources' ? resourcesPane : workspacesPane)),
+          pane === 'info' ? infoPane : (pane === 'resources' ? resourcesPane : (pane === 'note' ? notePane : workspacesPane))),
         h('div', { className: 'wb-dialog-foot' },
           h('button', { className: 'wb-btn wb-btn-ghost', onClick: onClose, disabled: saving }, '取消'),
           h('button', {
@@ -1912,6 +2059,7 @@ window.__ModuleLoader__.load({
           id: '',
           name: '',
           description: '',
+          note: '',
           status: 'active',
           manager: '',
           code: '',
@@ -1932,6 +2080,7 @@ window.__ModuleLoader__.load({
           name: project.name,
           shortName: project.shortName || '',
           description: project.description,
+          note: project.note || '',
           status: project.status,
           manager: project.manager || '',
           code: project.code || '',
@@ -1951,6 +2100,7 @@ window.__ModuleLoader__.load({
           name: draft.name,
           shortName: draft.shortName,
           description: draft.description,
+          note: draft.note || '',
           status: draft.status,
           manager: draft.manager,
           code: draft.code,
@@ -3444,6 +3594,45 @@ window.__ModuleLoader__.load({
       }
       .wb-res-empty:hover { border-color: var(--wb-accent); color: var(--wb-accent); background: var(--wb-sunken); }
       .wb-res-empty-add { margin-left: auto; font-size: 11px; opacity: .75; }
+      /* 项目笔记：卡片入口、Markdown 编辑框与预览排版。 */
+      .wb-note-chip {
+        align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
+        padding: 3px 9px; border-radius: 999px; border: 1px solid var(--wb-line);
+        background: var(--wb-sunken); color: var(--wb-faint); font-size: 11.5px; cursor: pointer;
+      }
+      .wb-note-chip:hover { color: var(--wb-accent); border-color: var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 8%, transparent); }
+      .wb-note-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .wb-note-title { display: inline-flex; align-items: center; gap: 6px; color: var(--wb-ink); font-weight: 600; font-size: 12.5px; }
+      .wb-note-title .wb-hint { font-weight: 400; font-size: 11px; }
+      .wb-note-head .wb-seg { margin-left: auto; }
+      .wb-note-input {
+        min-height: 300px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12.5px; line-height: 1.7; tab-size: 2;
+      }
+      .wb-note-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .wb-note-foot .wb-hint { font-size: 11px; margin-right: auto; }
+      .wb-note-count { font-size: 11px; color: var(--wb-faint); }
+      .wb-md-preview {
+        min-height: 300px; max-height: 52vh; overflow: auto; padding: 12px 14px;
+        border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-sunken);
+        font-size: 12.5px; line-height: 1.7; color: var(--wb-ink); word-break: break-word;
+      }
+      .wb-md-preview > :first-child { margin-top: 0; }
+      .wb-md-preview > :last-child { margin-bottom: 0; }
+      .wb-md-preview h1, .wb-md-preview h2, .wb-md-preview h3, .wb-md-preview h4 { margin: 12px 0 6px; line-height: 1.35; }
+      .wb-md-preview h1 { font-size: 17px; padding-bottom: 5px; border-bottom: 1px solid var(--wb-line); }
+      .wb-md-preview h2 { font-size: 15px; }
+      .wb-md-preview h3 { font-size: 13.5px; }
+      .wb-md-preview h4 { font-size: 12.5px; }
+      .wb-md-preview p { margin: 6px 0; }
+      .wb-md-preview ul, .wb-md-preview ol { margin: 6px 0; padding-left: 20px; }
+      .wb-md-preview li { margin: 2px 0; }
+      .wb-md-preview blockquote { margin: 8px 0; padding: 4px 10px; border-left: 3px solid var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 5%, transparent); color: var(--wb-faint); border-radius: 0 6px 6px 0; }
+      .wb-md-preview code { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--wb-ink) 7%, transparent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .wb-md-preview pre { margin: 8px 0; padding: 9px 11px; overflow: auto; border-radius: 8px; background: var(--wb-surface); border: 1px solid var(--wb-line); }
+      .wb-md-preview pre code { padding: 0; background: transparent; }
+      .wb-md-preview a { color: var(--wb-accent); text-decoration: underline; word-break: break-all; }
+      .wb-md-preview hr { border: 0; border-top: 1px solid var(--wb-line); margin: 10px 0; }
 
       .wb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 54px 20px; text-align: center; }
       .wb-empty-icon { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--wb-sunken); color: var(--wb-faint); }
