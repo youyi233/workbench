@@ -203,13 +203,43 @@ window.__ModuleLoader__.load({
       if (custom) return custom
       return Array.from(String(project.name || '').trim()).slice(0, 2).join('')
     }
-    // 同一个项目在每张卡片上颜色一致，扫一眼就能区分是哪几个项目。
+    // 同一个项目在每张卡片上颜色一致；同时出现的不同项目颜色互不相同。
+    // 前 6 个项目用主题常用色；更多项目时用避开常用色相位的补充色（黄绿/黄绿/草绿/青/紫/玫红），
+    // 超过一轮后再小幅偏移色相、调整饱和度和明度，保证还能区分开。
     const PROJECT_BADGE_TONES = ['blue', 'violet', 'teal', 'amber', 'green', 'rose']
-    function projectBadgeTone(project) {
-      const seed = String(project?.id || project?.name || '')
-      let hash = 0
-      for (let index = 0; index < seed.length; index += 1) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0
-      return PROJECT_BADGE_TONES[hash % PROJECT_BADGE_TONES.length]
+    const PROJECT_BADGE_EXTRA_HUES = [50, 86, 110, 200, 290, 320]
+    const PROJECT_BADGE_LAP_VARIANTS = [
+      { dh: 0, s: 62, l: 44 },
+      { dh: 14, s: 66, l: 35 },
+      { dh: -14, s: 54, l: 54 },
+      { dh: 24, s: 58, l: 40 },
+      { dh: -24, s: 68, l: 48 },
+    ]
+    function projectBadgeAppearance(index) {
+      if (index < PROJECT_BADGE_TONES.length) {
+        return { className: 'tone-' + PROJECT_BADGE_TONES[index], style: null }
+      }
+      const k = index - PROJECT_BADGE_TONES.length
+      const slot = k % PROJECT_BADGE_EXTRA_HUES.length
+      const lap = Math.floor(k / PROJECT_BADGE_EXTRA_HUES.length)
+      const variant = PROJECT_BADGE_LAP_VARIANTS[lap % PROJECT_BADGE_LAP_VARIANTS.length]
+      const lapTurn = Math.floor(lap / PROJECT_BADGE_LAP_VARIANTS.length)
+      const hue = (((PROJECT_BADGE_EXTRA_HUES[slot] + variant.dh + lapTurn * 29) % 360) + 360) % 360
+      return {
+        className: 'tone-custom',
+        style: { '--wb-badge-color': 'hsl(' + Math.round(hue) + ' ' + variant.s + '% ' + variant.l + '%)' },
+      }
+    }
+    // 项目按创建时间固定排序分配颜色：待办数量变化导致项目重排、新增项目都不会打乱旧项目颜色。
+    function buildProjectBadgeMap(projects) {
+      const ordered = [...projects].sort((left, right) => {
+        const byTime = String(left.createdAt || '').localeCompare(String(right.createdAt || ''))
+        if (byTime !== 0) return byTime
+        return String(left.id || '').localeCompare(String(right.id || ''))
+      })
+      const map = new Map()
+      ordered.forEach((project, index) => map.set(project.id, projectBadgeAppearance(index)))
+      return map
     }
 
     function Icon({ name, size = 16, className = '' }) {
@@ -1687,6 +1717,7 @@ window.__ModuleLoader__.load({
       const workspaces = state?.workspaces ?? []
       const stats = state?.stats ?? {}
       const projectMap = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
+      const projectBadgeMap = useMemo(() => buildProjectBadgeMap(projects), [projects])
       const tags = state?.tags ?? []
       const tagMap = useMemo(() => new Map(tags.map(tag => [tag.id, tag])), [tags])
       const needle = query.trim().toLowerCase()
@@ -2410,10 +2441,14 @@ window.__ModuleLoader__.load({
             onClick: () => startEdit(todo),
           }, todo.title),
           project
-            ? h('span', {
-              className: 'wb-proj-badge tone-' + projectBadgeTone(project),
-              title: '所属项目：' + project.name + '（' + projectShortName(project) + '）',
-            }, projectShortName(project))
+            ? (() => {
+              const appearance = projectBadgeMap.get(project.id) || projectBadgeAppearance(0)
+              return h('span', {
+                className: 'wb-proj-badge ' + appearance.className,
+                style: appearance.style || undefined,
+                title: '所属项目：' + project.name + '（' + projectShortName(project) + '）',
+              }, projectShortName(project))
+            })()
             : null,
           h('div', { className: 'wb-row-actions wb-todo-actions' },
             h('button', { className: 'wb-icon-btn', title: '编辑', onClick: () => startEdit(todo) },
@@ -3141,6 +3176,8 @@ window.__ModuleLoader__.load({
       .wb-proj-badge.tone-amber { color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, transparent); border-color: color-mix(in srgb, var(--wb-warn) 26%, transparent); }
       .wb-proj-badge.tone-green { color: var(--wb-ok); background: color-mix(in srgb, var(--wb-ok) 12%, transparent); border-color: color-mix(in srgb, var(--wb-ok) 26%, transparent); }
       .wb-proj-badge.tone-rose { color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 10%, transparent); border-color: color-mix(in srgb, var(--wb-danger) 24%, transparent); }
+      /* 超过 6 个项目后的自动生成色：用内联 --wb-badge-color 驱动，浅底 + 同色描边。 */
+      .wb-proj-badge.tone-custom { color: var(--wb-badge-color); background: color-mix(in srgb, var(--wb-badge-color) 12%, transparent); border-color: color-mix(in srgb, var(--wb-badge-color) 28%, transparent); }
       .wb-todo-actions { margin-left: auto; flex: none; opacity: .55; transition: opacity .12s ease; }
       .wb-todo:hover .wb-todo-actions, .wb-todo-actions:focus-within { opacity: 1; }
       .wb-check {
