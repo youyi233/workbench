@@ -1778,6 +1778,8 @@ window.__ModuleLoader__.load({
       const [tagMenu, setTagMenu] = useState(null)
       // 点卡片上的「优先级」弹的小菜单：改优先级比编辑整条待办频繁，值得两步内改完。
       const [priorityMenu, setPriorityMenu] = useState(null)
+      // P1 优先序号菜单：点 P1 头上的序号圆点弹出，选 1..N 调整处理顺序。
+      const [orderMenu, setOrderMenu] = useState(null)
       const [tagOpen, setTagOpen] = useState(false)
       // 右侧轮动面板：光标只记位置，按长度取模，列表变了也不会越界。
       const [spotCursor, setSpotCursor] = useState(0)
@@ -2182,14 +2184,34 @@ window.__ModuleLoader__.load({
         await openExternal(target)
       }, [flash, openExternal])
 
-      const openTagMenu = (todo, x, y) => setTagMenu({ todoId: todo.id, x, y })
+      const openTagMenu = (todo, x, y) => {
+        setPriorityMenu(null)
+        setOrderMenu(null)
+        setTagMenu({ todoId: todo.id, x, y })
+      }
 
       // 优先级菜单贴着那颗 chip 往下挂。用视口坐标（position: fixed 层），
       // 比让它跟随卡片流式布局简单，卡片滚走时菜单也不会被裁掉。
       const openPriorityMenu = (todo, event) => {
         const rect = event.currentTarget.getBoundingClientRect()
+        setOrderMenu(null)
         setPriorityMenu({ todoId: todo.id, x: rect.left, y: rect.bottom + 4 })
       }
+
+      const openOrderMenu = (todo, event) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setPriorityMenu(null)
+        setOrderMenu({ todoId: todo.id, x: rect.left, y: rect.bottom + 6 })
+      }
+
+      useEffect(() => {
+        if (!orderMenu) return undefined
+        const onKey = event => {
+          if (event.key === 'Escape') setOrderMenu(null)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [orderMenu])
 
       // 菜单点外部或按 Esc 关掉；不挂文档级 click 监听是为了不误伤卡片本身的点击。
       useEffect(() => {
@@ -2217,6 +2239,14 @@ window.__ModuleLoader__.load({
         const live = todos.find(item => item.id === todoId)
         if (live && priorityId(live.priority) === next) return
         await act('/todo/update', { id: todoId, priority: next }, '优先级已改为' + PRIORITY_LABEL[next])
+      }
+
+      // 调整 P1 优先序号：选第几位就插到第几位，后端会把其余 P1 顺延成连续的 1..N。
+      const setTodoP1Order = async (todoId, position) => {
+        setOrderMenu(null)
+        const live = todos.find(item => item.id === todoId)
+        if (live && Number(live.p1Order) === position) return
+        await act('/todo/update', { id: todoId, p1Order: position }, 'P1 优先序号已改为第 ' + position + ' 位')
       }
 
       // 勾一个标签就提交一次：菜单不关，可以连着点好几个。
@@ -2544,12 +2574,21 @@ window.__ModuleLoader__.load({
           })
           : null))
 
+      // 未完成 P1 的优先队列：序号由后端保持连续的 1..N，这里只按序号排出来给菜单用。
+      const p1Queue = todos
+        .filter(todo => !todo.done && priorityId(todo.priority) === 'p1')
+        .slice()
+        .sort((left, right) => (Number(left.p1Order) || 0) - (Number(right.p1Order) || 0))
+
       const todoRow = todo => {
         const overdue = !todo.done && todo.due && todo.due < todayKey()
         const age = handleDays(todo)
         const tier = ageTier(age)
         const project = todo.projectId ? projectMap.get(todo.projectId) : null
         const armedRow = armed === 'todo:' + todo.id
+        const p1Order = !todo.done && priorityId(todo.priority) === 'p1' && Number(todo.p1Order) > 0
+          ? Number(todo.p1Order)
+          : 0
 
         if (editor && editor.id === todo.id) {
           return h('div', { key: todo.id, className: 'wb-todo wb-todo-editing' },
@@ -2622,16 +2661,32 @@ window.__ModuleLoader__.load({
             h('span', { className: 'wb-chip wb-cat ' + (todo.category || 'maintenance') },
               CATEGORY_SHORT[todo.category] || '维护'),
             // 优先级点一下就地改：十档之间的切换远比进编辑框频繁。
-            h('button', {
-              className: 'wb-chip wb-priority wb-chip-btn ' + priorityId(todo.priority)
-                + (priorityMenu && priorityMenu.todoId === todo.id ? ' open' : ''),
-              title: '点击改优先级（当前 ' + PRIORITY_LABEL[priorityId(todo.priority)]
-                + ' ' + PRIORITY_NAME[priorityId(todo.priority)] + '）',
-              'aria-haspopup': 'menu',
-              disabled: busy,
-              onClick: event => openPriorityMenu(todo, event),
-            }, '优先级 ' + PRIORITY_LABEL[priorityId(todo.priority)],
-            h(Icon, { name: 'chevron', size: 10, className: 'wb-chip-caret' })),
+            // P1 未完成待办在优先级 chip 头上挂一个序号圆点，点击可调顺序。
+            h('span', { className: 'wb-priority-wrap' },
+              p1Order
+                ? h('button', {
+                  className: 'wb-p1-order' + (orderMenu && orderMenu.todoId === todo.id ? ' open' : ''),
+                  title: 'P1 优先序号：第 ' + p1Order + ' 位（点击调整，1 最先处理）',
+                  'aria-label': 'P1 优先序号第 ' + p1Order + ' 位，点击调整',
+                  'aria-haspopup': 'menu',
+                  disabled: busy,
+                  onClick: event => {
+                    event.stopPropagation()
+                    openOrderMenu(todo, event)
+                  },
+                }, String(p1Order))
+                : null,
+              h('button', {
+                className: 'wb-chip wb-priority wb-chip-btn ' + priorityId(todo.priority)
+                  + (p1Order ? ' has-order' : '')
+                  + (priorityMenu && priorityMenu.todoId === todo.id ? ' open' : ''),
+                title: '点击改优先级（当前 ' + PRIORITY_LABEL[priorityId(todo.priority)]
+                  + ' ' + PRIORITY_NAME[priorityId(todo.priority)] + '）',
+                'aria-haspopup': 'menu',
+                disabled: busy,
+                onClick: event => openPriorityMenu(todo, event),
+              }, '优先级 ' + PRIORITY_LABEL[priorityId(todo.priority)],
+              h(Icon, { name: 'chevron', size: 10, className: 'wb-chip-caret' }))),
             todo.link
               ? h('button', {
                 className: 'wb-chip wb-chip-link wb-chip-btn wb-todo-link',
@@ -2878,6 +2933,43 @@ window.__ModuleLoader__.load({
         })))
         : null
 
+      const orderTodo = orderMenu ? todos.find(todo => todo.id === orderMenu.todoId) || null : null
+
+      // P1 优先序号菜单：只列 1..N 连续位置，当前位打勾；选完即提交并关闭。
+      const orderMenuNode = orderTodo
+        ? h('div', {
+          className: 'wb-menu-layer',
+          onMouseDown: event => {
+            if (event.target === event.currentTarget) setOrderMenu(null)
+          },
+        },
+        h('div', {
+          className: 'wb-menu wb-menu-narrow wb-menu-order',
+          role: 'menu',
+          'aria-label': '调整这条 P1 待办的优先序号',
+          style: {
+            left: Math.max(8, Math.min(orderMenu.x, window.innerWidth - 188)) + 'px',
+            top: Math.max(8, Math.min(orderMenu.y, window.innerHeight - 300)) + 'px',
+          },
+        },
+        h('div', { className: 'wb-menu-head' }, h(Icon, { name: 'flag', size: 11 }), 'P1 处理顺序'),
+        p1Queue.map((item, index) => {
+          const position = index + 1
+          const on = Number(orderTodo.p1Order) === position
+          return h('button', {
+            key: position,
+            className: 'wb-menu-item wb-order-opt' + (on ? ' on' : ''),
+            role: 'menuitemradio',
+            'aria-checked': on,
+            title: '调整为第 ' + position + ' 位' + (position === 1 ? '（最先处理）' : ''),
+            onClick: () => setTodoP1Order(orderTodo.id, position),
+          },
+          h('span', { className: 'wb-menu-check' }, on ? h(Icon, { name: 'check', size: 11 }) : null),
+          h('span', { className: 'wb-order-num' }, String(position)),
+          h('span', { className: 'wb-menu-text' }, '第 ' + position + ' 位' + (position === 1 ? ' · 最先' : '')))
+        })))
+        : null
+
       return h('div', { className: 'wb-root' },
         h('header', { className: 'wb-head' },
           h('div', { className: 'wb-head-main' },
@@ -3010,6 +3102,7 @@ window.__ModuleLoader__.load({
 
         tagMenuNode,
         priorityMenuNode,
+        orderMenuNode,
 
         toast ? h('div', { className: 'wb-toast ' + toast.tone }, toast.text) : null)
     }
@@ -3458,6 +3551,31 @@ window.__ModuleLoader__.load({
       .wb-priority.p3, .wb-priority.p4 { color: var(--wb-warn); border-color: color-mix(in srgb, var(--wb-warn) 30%, transparent); }
       .wb-priority.p5 { color: var(--wb-faint); }
       .wb-priority.p6, .wb-priority.p7, .wb-priority.p8, .wb-priority.p9, .wb-priority.p10 { color: var(--wb-faint); opacity: .85; }
+      /* P1 头上的优先序号圆点：绝对定位在「优先级 P1」chip 左上角，点击调整顺序。 */
+      .wb-priority-wrap { position: relative; display: inline-flex; align-items: center; }
+      .wb-priority.has-order { padding-left: 15px; }
+      .wb-p1-order {
+        position: absolute; top: -8px; left: -8px; z-index: 1;
+        min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+        border: 1.5px solid var(--wb-raised); background: var(--wb-danger); color: #fff;
+        font: inherit; font-size: 10px; font-weight: 700; line-height: 1;
+        font-variant-numeric: tabular-nums; letter-spacing: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; box-shadow: 0 1px 3px rgba(0, 0, 0, .22);
+      }
+      .wb-p1-order:hover:not(:disabled) { filter: brightness(1.08); }
+      .wb-p1-order.open { outline: 2px solid color-mix(in srgb, var(--wb-danger) 32%, transparent); outline-offset: 1px; }
+      .wb-p1-order:disabled { cursor: default; opacity: .6; }
+      /* P1 序号菜单：只列连续的 1..N，选完即提交。 */
+      .wb-menu.wb-menu-narrow.wb-menu-order { min-width: 140px; max-width: 176px; max-height: min(280px, 70vh); overflow-y: auto; }
+      .wb-menu-order .wb-menu-item { padding: 5px 7px; }
+      .wb-order-num {
+        flex: none; width: 18px; height: 18px; border-radius: 999px;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+        color: var(--wb-danger); background: color-mix(in srgb, var(--wb-danger) 12%, transparent);
+      }
+      .wb-order-opt.on .wb-order-num { color: #fff; background: var(--wb-danger); }
       /* 「优先级」这颗 chip 是个按钮：hover 才有边框加深 + 小箭头露出来，
          平时看着仍是一颗普通 chip，不跟旁边的类型/工时抢注意力。 */
       .wb-chip-btn {

@@ -107,6 +107,11 @@ function installTools(ctx, service) {
           enum: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'high', 'normal', 'low'],
           description: '待办优先级，10 档：p1 最高 … p10 最低，默认 p5（中）。兼容旧值 high=p1、normal=p5、low=p10。',
         },
+        p1Order: {
+          type: 'number',
+          description: 'P1 优先序号（正整数，1 表示最先处理）：只对未完成的 P1 待办生效，'
+            + '新 P1 默认排在队尾；指定序号时会插到该位置，其他 P1 自动顺延，始终是连续的 1..N。',
+        },
         due: { type: 'string', description: '截止日期，格式 YYYY-MM-DD；空字符串表示不设截止日期。' },
         projectId: { type: 'string', description: '待办关联的项目 ID，空字符串表示不关联。' },
         done: { type: 'boolean', description: '待办是否已完成。' },
@@ -175,6 +180,7 @@ function installTools(ctx, service) {
             link: args.link,
             category: args.category,
             priority: args.priority,
+            p1Order: args.p1Order,
             hours: args.hours,
             due: args.due,
             projectId: args.projectId,
@@ -188,6 +194,7 @@ function installTools(ctx, service) {
             link: args.link,
             category: args.category,
             priority: args.priority,
+            p1Order: args.p1Order,
             hours: args.hours,
             due: args.due,
             projectId: args.projectId,
